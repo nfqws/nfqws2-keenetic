@@ -59,7 +59,7 @@ second_strategy = [
 expected = first_strategy + second_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 2) for s in original]
 assert sum(p["func"] == "circular" for p in plan) == 1
 for kind in ("tls_client_hello", "mtproto_initial"):
-    assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == expected
+    assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == (expected if kind == "tls_client_hello" else expected[:-2] + ["multisplit:pos=1:strategy=5"])
 assert [p["spec"] for p in plan if p["payload_filter"] == "http_req"] == [
     "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up",
     "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2",
@@ -83,7 +83,7 @@ function pos_check_range() return true end
 function test_hostkey() return 'same-host' end
 function automate_failure_check(desync) return desync.rotate end
 local calls={}
-for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol','send'}) do
+for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol','send','drop'}) do
     _G[name]=function(ctx,d) calls[#calls+1]=PLAN[d.func_n].spec; return VERDICT_PASS end
 end
 for _,kind in ipairs(KINDS) do
@@ -139,7 +139,8 @@ run_plan(plan, kinds, 3)
 plan = read_plan("NFQWS_ARGS_QUIC")
 assert [p["spec"] for p in plan if "strategy" in p["arg"]] == [
     "fake:blob=quic_initial:repeats=11:strategy=1",
-    "send:ipfrag:ipfrag_pos_udp=88:strategy=2",
+    "send:ipfrag:ipfrag_pos_udp=88:dir=out:strategy=2",
+    "drop:dir=out:strategy=2",
 ]
 for kind in ("discord_ip_discovery", "stun", "wireguard_initiation", "dht"):
     assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",")] == ["fake:blob=zero64:repeats=11"]
