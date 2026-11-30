@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""python3 tests/test-tls-circular.py /path/to/zapret2-v1.0.8
+
+Requires luajit. Uses upstream circular and plan execution, recording actions
+instead of sending packets. Failures are injected to exercise full rotations.
+"""
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+repo = Path(__file__).resolve().parents[1]
+config = subprocess.check_output(
+    ["sh", "-c", '. "$1"; printf "%s" "$NFQWS_ARGS"', "sh",
+     str(repo / "etc/nfqws2/nfqws2.conf")], text=True)
+plan = []
+payload = "all"
+for token in shlex.split(config, comments=True):
+    if token.startswith("--payload="):
+        payload = token.split("=", 1)[1]
+    elif token.startswith("--lua-desync="):
+        parts = token.split("=", 1)[1].split(":")
+        args = dict((part.split("=", 1) + [""])[:2] for part in parts[1:])
+        plan.append(dict(func=parts[0], func_n=len(plan) + 1,
+                         func_instance=f"instance_{len(plan) + 1}",
+                         arg=args, payload_filter=payload, spec=token.split("=", 1)[1]))
+
+def lua(value):
+    if isinstance(value, dict):
+        return "{" + ",".join(f"[{json.dumps(k)}]={lua(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "{" + ",".join(map(lua, value)) + "}"
+    return json.dumps(value)
+
+original = [
+    "fake:blob=tls_clienthello:tls_mod=rnd,dupsid,sni=fonts.google.com:tcp_seq=10000:strategy=1",
+    "multisplit:pos=1,midsld:seqovl=1:seqovl_pattern=tls_clienthello:tcp_ts_up:strategy=1",
+    "fake:blob=0x00000000:tcp_ack=-66000:tls_mod=rnd,dupsid,sni=www.google.com:repeats=2:strategy=2",
+    "multisplit:pos=1,midsld:strategy=2",
+    "hostfakesplit:host=ozon.ru:midhost=host-2:seqovl=sniext+3:seqovl_pattern=tls_clienthello:badsum:tcp_md5:tcp_ts_up:strategy=3",
+    "hostfakesplit:tcp_md5:tcp_ts_up:strategy=3",
+]
+first_strategy = [
+    "fake:blob=stun2:repeats=8:tcp_ts=-600000:tcp_ts_up:strategy=1",
+    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up:strategy=1",
+    "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2:strategy=1",
+]
+expected = first_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 1) for s in original]
+assert sum(p["func"] == "circular" for p in plan) == 1
+for kind in ("tls_client_hello", "mtproto_initial"):
+    assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == expected
+assert [p["spec"] for p in plan if p["payload_filter"] == "http_req"] == ["http_methodeol:badsum"]
+
+script = r'''
+local bit = require('bit')
+bitnot, bitxor, bitand, bitor = bit.bnot, bit.bxor, bit.band, bit.bor
+getpid, gettid, clock_gettime = function() return 1 end, function() return 1 end, function() return 1 end
+NFQWS2_COMPAT_VER=6
+VERDICT_PASS, VERDICT_MODIFY, VERDICT_DROP, VERDICT_MASK, VERDICT_PRESERVE_NEXT = 0,1,2,3,4
+DLOG, DLOG_ERR = function() end, function(s) error(s) end
+dofile(arg[1]..'/lua/zapret-lib.lua')
+dofile(arg[1]..'/lua/zapret-auto.lua')
+-- C boundary and packet sending are replaced; orchestration stays upstream.
+function payload_match_filter(payload, filter)
+    for p in filter:gmatch('[^,]+') do if p==payload or p=='all' then return true end end
+    return false
+end
+function pos_check_range() return true end
+function test_hostkey() return 'same-host' end
+function automate_failure_check(desync) return desync.rotate end
+local calls={}
+for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol'}) do
+    _G[name]=function(ctx,d) calls[#calls+1]=PLAN[d.func_n].spec; return VERDICT_PASS end
+end
+for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
+    autostate=nil
+    for round=1,5 do
+        calls={}
+        local d={l7payload=kind, outgoing=true, track={lua_state={}}, rotate=round>1}
+        for i,p in ipairs(PLAN) do
+            if payload_match_filter(kind,p.payload_filter) then
+                apply_execution_plan(d,p)
+                if p.func=='circular' then
+                    d.arg.hostkey='test_hostkey'
+                    d.plan={}
+                    for j=i+1,#PLAN do d.plan[#d.plan+1]=deepcopy(PLAN[j]) end
+                    circular(nil,d)
+                    break
+                else
+                    _G[p.func](nil,d)
+                end
+            end
+        end
+        local count=4
+        local strategy=((round-1)%count)+1
+        local expected={}
+        for _,p in ipairs(PLAN) do
+            if payload_match_filter(kind,p.payload_filter) and (kind=='http_req' or tonumber(p.arg.strategy)==strategy) then
+                expected[#expected+1]=p.spec
+            end
+        end
+        assert(#expected>0 and table.concat(calls,'\n')==table.concat(expected,'\n'), kind..' round '..round)
+        print('PASS '..kind..' round '..round..': '..#calls..' actions')
+    end
+end
+'''
+with tempfile.NamedTemporaryFile(mode="w", suffix=".lua") as out:
+    out.write("PLAN=" + lua(plan) + "\n" + script)
+    out.flush()
+    subprocess.run([os.environ.get("LUAJIT", "luajit"), out.name, sys.argv[1]], check=True)

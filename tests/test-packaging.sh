@@ -50,6 +50,9 @@ for dir in out/all/data/opt out/openwrt/data; do
         test -x "$dir/tmp/nfqws2_binary/nfqws2-$bin"
     done
     cmp fixture/arm64/lua/zapret-lib.lua.gz "$dir/etc/nfqws2/lua/zapret-lib.lua.gz"
+    for blob in "$repo/etc/nfqws2/blobs/"*.bin; do
+        cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
+    done
 done
 printf 'corrupt archive\n' > out/nfqws2/nfqws2-arm64.tar.gz
 if make _prepare_bins >corrupt.log 2>&1; then
