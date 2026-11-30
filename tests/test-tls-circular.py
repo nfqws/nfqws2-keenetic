@@ -48,11 +48,18 @@ first_strategy = [
     "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up:strategy=1",
     "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2:strategy=1",
 ]
-expected = first_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 1) for s in original]
+second_strategy = [
+    "fake:blob=tls_clienthello:repeats=8:ip_id=zero:tcp_ts=-600000:tcp_ts_up:strategy=2",
+    "multisplit:ip_id=zero:pos=1:seqovl=681:seqovl_pattern=tls_clienthello:strategy=2",
+]
+expected = first_strategy + second_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 2) for s in original]
 assert sum(p["func"] == "circular" for p in plan) == 1
 for kind in ("tls_client_hello", "mtproto_initial"):
     assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == expected
-assert [p["spec"] for p in plan if p["payload_filter"] == "http_req"] == ["http_methodeol:badsum"]
+assert [p["spec"] for p in plan if p["payload_filter"] == "http_req"] == [
+    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up",
+    "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2",
+]
 
 script = r'''
 local bit = require('bit')
@@ -77,7 +84,7 @@ for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol'}) do
 end
 for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
     autostate=nil
-    for round=1,5 do
+    for round=1,6 do
         calls={}
         local d={l7payload=kind, outgoing=true, track={lua_state={}}, rotate=round>1}
         for i,p in ipairs(PLAN) do
@@ -94,7 +101,7 @@ for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
                 end
             end
         end
-        local count=4
+        local count=5
         local strategy=((round-1)%count)+1
         local expected={}
         for _,p in ipairs(PLAN) do
