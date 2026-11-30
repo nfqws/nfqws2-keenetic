@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run on Linux: bash tests/test-packaging.sh
 set -euo pipefail
+umask 022
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -54,9 +55,28 @@ for dir in out/all/data/opt out/openwrt/data; do
         cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
     done
 done
+# Exercise the actual SDK install recipe without downloading the SDK.
+sed -n '/^define Package\/nfqws2-keenetic\/install$/,/^endef$/p' \
+    "$repo/openwrt/nfqws2-keenetic/Makefile" > sdk-install.mk
+cat >> sdk-install.mk <<'EOF'
+SHELL := /bin/bash
+INSTALL_DIR := install -d -m0755
+CP := cp -fpR
+PKG_BUILD_DIR := .
+.PHONY: install
+install:
+	$(call Package/nfqws2-keenetic/install,out/sdk-data)
+EOF
+make -f sdk-install.mk install >>build.log 2>&1 || { cat build.log; exit 1; }
+tar -C out/sdk-data -czf out/openwrt-data.tar.gz .
+tmp_mode=$(tar -tvzf out/openwrt-data.tar.gz | awk '$NF == "./tmp/" {print $1}')
+if [[ "$tmp_mode" != drwxrwxrwt ]]; then
+    echo "OpenWrt package /tmp must have mode 1777, got: $tmp_mode" >&2
+    exit 1
+fi
 printf 'corrupt archive\n' > out/nfqws2/nfqws2-arm64.tar.gz
 if make _prepare_bins >corrupt.log 2>&1; then
     echo 'Corrupt artifacts must fail' >&2
     exit 1
 fi
-echo 'PASS: package version, all architectures, executable modes, Lua, missing/corrupt artifacts'
+echo 'PASS: package version, all architectures, executable modes, /tmp permissions, Lua, missing/corrupt artifacts'

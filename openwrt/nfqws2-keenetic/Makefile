@@ -35,6 +35,7 @@ endef
 define Package/nfqws2-keenetic/install
 		$(INSTALL_DIR) $(1)/{etc,tmp,usr,var}
 		$(CP) $(PKG_BUILD_DIR)/out/openwrt/data/{etc,tmp,usr,var} $(1)/
+		chmod 1777 $(1)/tmp
 endef
 
 define Package/nfqws2-keenetic/conffiles
