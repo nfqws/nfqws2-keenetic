@@ -238,6 +238,14 @@ _startup_args() {
     args="$args $NFQWS_ARGS_UDP --new"
   fi
 
+  # Keep hostname exclusions ahead of IP profiles without requiring a hostname
+  # in the IP profiles themselves (e.g. MTProto has none).
+  if [ -n "$NFQWS_ARGS_IPSET" ]; then
+    # Empty include lists match everything; the impossible hostname prevents
+    # this even if exclude.list becomes empty after a reload.
+    args="$args --hostlist-domains=@&() --hostlist=${CONFFILE%/*}/lists/exclude.list --new"
+  fi
+
   # QUIC
   if [ -n "$NFQWS_ARGS_QUIC" ]; then
     if [ -n "$NFQWS_ARGS_IPSET" ]; then
