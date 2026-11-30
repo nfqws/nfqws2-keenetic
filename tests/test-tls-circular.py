@@ -13,20 +13,24 @@ import sys
 import tempfile
 
 repo = Path(__file__).resolve().parents[1]
-config = subprocess.check_output(
-    ["sh", "-c", '. "$1"; printf "%s" "$NFQWS_ARGS"', "sh",
-     str(repo / "etc/nfqws2/nfqws2.conf")], text=True)
-plan = []
-payload = "all"
-for token in shlex.split(config, comments=True):
-    if token.startswith("--payload="):
-        payload = token.split("=", 1)[1]
-    elif token.startswith("--lua-desync="):
-        parts = token.split("=", 1)[1].split(":")
-        args = dict((part.split("=", 1) + [""])[:2] for part in parts[1:])
-        plan.append(dict(func=parts[0], func_n=len(plan) + 1,
-                         func_instance=f"instance_{len(plan) + 1}",
-                         arg=args, payload_filter=payload, spec=token.split("=", 1)[1]))
+def read_plan(variable):
+    config = subprocess.check_output(
+        ["sh", "-ac", '. "$1"; printenv "$2"', "sh",
+         str(repo / "etc/nfqws2/nfqws2.conf"), variable], text=True)
+    plan = []
+    payload = "all"
+    for token in shlex.split(config, comments=True):
+        if token.startswith("--payload="):
+            payload = token.split("=", 1)[1]
+        elif token.startswith("--lua-desync="):
+            parts = token.split("=", 1)[1].split(":")
+            args = dict((part.split("=", 1) + [""])[:2] for part in parts[1:])
+            plan.append(dict(func=parts[0], func_n=len(plan) + 1,
+                             func_instance=f"instance_{len(plan) + 1}",
+                             arg=args, payload_filter=payload, spec=token.split("=", 1)[1]))
+    return plan
+
+plan = read_plan("NFQWS_ARGS")
 
 def lua(value):
     if isinstance(value, dict):
@@ -79,12 +83,12 @@ function pos_check_range() return true end
 function test_hostkey() return 'same-host' end
 function automate_failure_check(desync) return desync.rotate end
 local calls={}
-for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol'}) do
+for _,name in ipairs({'fake','multisplit','hostfakesplit','http_methodeol','send'}) do
     _G[name]=function(ctx,d) calls[#calls+1]=PLAN[d.func_n].spec; return VERDICT_PASS end
 end
-for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
+for _,kind in ipairs(KINDS) do
     autostate=nil
-    for round=1,6 do
+    for round=1,COUNT+1 do
         calls={}
         local d={l7payload=kind, outgoing=true, track={lua_state={}}, rotate=round>1}
         for i,p in ipairs(PLAN) do
@@ -101,11 +105,11 @@ for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
                 end
             end
         end
-        local count=5
+        local count=COUNT
         local strategy=((round-1)%count)+1
         local expected={}
         for _,p in ipairs(PLAN) do
-            if payload_match_filter(kind,p.payload_filter) and (kind=='http_req' or tonumber(p.arg.strategy)==strategy) then
+            if p.func~='circular' and payload_match_filter(kind,p.payload_filter) and (not p.arg.strategy or tonumber(p.arg.strategy)==strategy) then
                 expected[#expected+1]=p.spec
             end
         end
@@ -114,7 +118,29 @@ for _,kind in ipairs({'tls_client_hello','mtproto_initial','http_req'}) do
     end
 end
 '''
-with tempfile.NamedTemporaryFile(mode="w", suffix=".lua") as out:
-    out.write("PLAN=" + lua(plan) + "\n" + script)
-    out.flush()
-    subprocess.run([os.environ.get("LUAJIT", "luajit"), out.name, sys.argv[1]], check=True)
+def run_plan(plan, kinds, count):
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".lua") as out:
+        out.write("PLAN=" + lua(plan) + "\nKINDS=" + lua(kinds) + "\nCOUNT=" + str(count) + "\n" + script)
+        out.flush()
+        subprocess.run([os.environ.get("LUAJIT", "luajit"), out.name, sys.argv[1]], check=True)
+
+run_plan(plan, ["tls_client_hello", "mtproto_initial", "http_req"], 5)
+plan = read_plan("NFQWS_ARGS_UDP")
+kinds = ["wireguard_initiation", "wireguard_response", "wireguard_cookie", "stun",
+         "discord_ip_discovery", "mtproto_initial", "dht", "unknown"]
+for kind in kinds:
+    second_blob = "quic_initial2" if kind in ("stun", "discord_ip_discovery") else "quic_initial"
+    assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == [
+        "fake:blob=0x00000000:repeats=6:strategy=1",
+        f"fake:blob={second_blob}:repeats=6:strategy=2",
+        "fake:blob=zero64:repeats=6:strategy=3",
+    ]
+run_plan(plan, kinds, 3)
+plan = read_plan("NFQWS_ARGS_QUIC")
+assert [p["spec"] for p in plan if "strategy" in p["arg"]] == [
+    "fake:blob=quic_initial:repeats=11:strategy=1",
+    "send:ipfrag:ipfrag_pos_udp=88:strategy=2",
+]
+for kind in ("discord_ip_discovery", "stun", "wireguard_initiation", "dht"):
+    assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",")] == ["fake:blob=zero64:repeats=11"]
+run_plan(plan, ["quic_initial", "discord_ip_discovery", "stun", "wireguard_initiation", "dht"], 2)
