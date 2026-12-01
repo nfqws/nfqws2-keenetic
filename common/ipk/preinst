@@ -4,6 +4,12 @@ CURRENT_VERSION=0  # This variable set by build
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
+# APK upgrades do not run prerm. Stop before replacing files or migrating config.
+INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -z "${IPKG_INSTROOT:-}" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
+  "$INIT_SCRIPT_OWRT" stop || exit $?
+fi
+
 # Set `install` or `upgrade` for postinst script
 echo "$1" > "/opt/tmp/nfqws2_install_type"
 
