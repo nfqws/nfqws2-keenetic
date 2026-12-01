@@ -300,7 +300,14 @@ _firewall_start() {
 
   $CMD -w -t mangle -N $IPT_GROUP_PRE 2>/dev/null
   $CMD -w -t mangle -F $IPT_GROUP_PRE || rc=1
-  $CMD -w -t mangle -C PREROUTING -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A PREROUTING -j $IPT_GROUP_PRE || rc=1
+
+  # Replies must be intercepted after reverse NAT. In PREROUTING a reply to a
+  # LAN client still carries the WAN address, while nfqws2 saw the outgoing
+  # packet before SNAT with the LAN address, so it cannot match the connection.
+  # INPUT is inserted first because Keenetic accepts RELATED,ESTABLISHED early
+  # in that chain; FORWARD is appended so vendor rules keep running first.
+  $CMD -w -t mangle -C INPUT -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -I INPUT -j $IPT_GROUP_PRE || rc=1
+  $CMD -w -t mangle -C FORWARD -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A FORWARD -j $IPT_GROUP_PRE || rc=1
 
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
@@ -325,7 +332,7 @@ _firewall_start() {
       $CMD -w -t nat -A $IPT_GROUP_NAT -o $IFACE -m mark --mark $MARK_PROCESSED -p udp -j MASQUERADE || rc=1
     fi
 
-    # --- PREROUTING (incoming / replies) ---
+    # --- INPUT/FORWARD (incoming / replies) ---
     if [ -n "$POLICY_RET_RULE" ] && [ -z "$POLICY_EXC_RULE" ]; then
       $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $POLICY_RET_RULE || rc=1
     fi
@@ -348,13 +355,17 @@ _firewall_start() {
 
 _firewall_stop() {
   local CMD=$1 # iptables or ip6tables
+  local CHAIN
 
   # Remove all possible jumps (in case of duplicates) and ignore errors if absent.
   while $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null; do
     $CMD -w -t mangle -D POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || break
   done
-  while $CMD -w -t mangle -C PREROUTING -j $IPT_GROUP_PRE 2>/dev/null; do
-    $CMD -w -t mangle -D PREROUTING -j $IPT_GROUP_PRE 2>/dev/null || break
+  # PREROUTING is kept for a clean upgrade from versions that hooked it there.
+  for CHAIN in PREROUTING INPUT FORWARD; do
+    while $CMD -w -t mangle -C $CHAIN -j $IPT_GROUP_PRE 2>/dev/null; do
+      $CMD -w -t mangle -D $CHAIN -j $IPT_GROUP_PRE 2>/dev/null || break
+    done
   done
   if [ "$CMD" = "iptables" ]; then
     while $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null; do
