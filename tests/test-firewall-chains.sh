@@ -71,16 +71,9 @@ reset_commands
 _firewall_start iptables || fail 'iptables start failed'
 grep -Fq -- "-I INPUT -j $IPT_GROUP_PRE" "$work/commands" || fail 'INPUT jump is missing or not inserted first'
 grep -Fq -- "-A FORWARD -j $IPT_GROUP_PRE" "$work/commands" || fail 'FORWARD jump is missing'
-if grep -Fq -- "-A PREROUTING -j $IPT_GROUP_PRE" "$work/commands"; then
-  fail 'PREROUTING jump must not be added'
+if grep -Fq -- "PREROUTING -j $IPT_GROUP_PRE" "$work/commands"; then
+  fail 'start must not manage the legacy PREROUTING jump'
 fi
-
-# A jump left by an older version is removed during start.
-reset_commands
-: > "$work/state/mangle:PREROUTING:$IPT_GROUP_PRE"
-_firewall_start iptables || fail 'iptables start with stale jump failed'
-grep -Fq -- "-D PREROUTING -j $IPT_GROUP_PRE" "$work/commands" || fail 'stale PREROUTING jump was not removed'
-test ! -f "$work/state/mangle:PREROUTING:$IPT_GROUP_PRE" || fail 'stale PREROUTING jump still tracked'
 
 # Stop removes jumps from current and legacy chains.
 reset_commands

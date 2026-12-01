@@ -308,10 +308,6 @@ _firewall_start() {
   # in that chain; FORWARD is appended so vendor rules keep running first.
   $CMD -w -t mangle -C INPUT -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -I INPUT -j $IPT_GROUP_PRE || rc=1
   $CMD -w -t mangle -C FORWARD -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A FORWARD -j $IPT_GROUP_PRE || rc=1
-  # Remove a jump left in PREROUTING by an older version.
-  while $CMD -w -t mangle -C PREROUTING -j $IPT_GROUP_PRE 2>/dev/null; do
-    $CMD -w -t mangle -D PREROUTING -j $IPT_GROUP_PRE 2>/dev/null || break
-  done
 
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
