@@ -8,9 +8,10 @@ export TEST_ROOT="$work/root"
 mkdir -p "$TEST_ROOT/etc/init.d" "$TEST_ROOT/etc/nfqws2" "$TEST_ROOT/tmp"
 
 # Apply the same OpenWrt path conversion as packages.mk, then sandbox all paths.
+# Replace /tmp first so it cannot rewrite the temporary prefix added for /etc.
 sed 's#/opt/#/#g' "$repo/common/ipk/preinst" |
-  sed -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
-      -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
+  sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
+      -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
       -e 's/^CURRENT_VERSION=0 /CURRENT_VERSION=1 /' > "$work/preinst"
 
 cat > "$TEST_ROOT/etc/init.d/nfqws2-keenetic" <<'EOF'
