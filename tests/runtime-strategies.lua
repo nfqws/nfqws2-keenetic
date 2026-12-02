@@ -88,6 +88,108 @@ local function strategy(plan, n)
     return selected
 end
 
+local function host_state(plan)
+    for _,p in ipairs(plan) do
+        if p.func=='circular' then
+            return autostate and autostate[p.func_instance] and autostate[p.func_instance]['test-host']
+        end
+    end
+end
+
+local function tcp_event(kind, outgoing, seq, flags, payload)
+    local d=connection(false,kind,payload or '')
+    d.outgoing=outgoing
+    d.dis.tcp.th_flags=flags or TH_ACK
+    d.track.pos.direct.tcp={rseq=seq,pos=1000,uppos_prev=1000}
+    return d
+end
+
+check('TCP circular counts incoming RST and rotates after two connections',function()
+    autostate=nil
+    local plan=PLANS.NFQWS_ARGS
+    for n=1,2 do
+        local d=tcp_event('empty',false,1,TH_RST)
+        sent={}
+        assert(execute(d,plan)==VERDICT_PASS)
+        assert(#sent==0, 'incoming RST triggered a tampering action')
+        local h=assert(host_state(plan), 'RST did not reach circular')
+        assert(h.nstrategy==(n==1 and 1 or 2), 'wrong RST rotation threshold')
+        execute(d,plan)
+        assert(h.nstrategy==(n==1 and 1 or 2), 'same connection counted twice')
+    end
+end)
+
+check('TCP circular sees non-ClientHello retransmissions',function()
+    autostate=nil
+    local plan=PLANS.NFQWS_ARGS
+    for c=1,2 do
+        local d=tcp_event('unknown',true,1,nil,'encrypted data')
+        for n=1,3 do
+            sent={}
+            execute(d,plan)
+            assert(#sent==0, 'unknown payload triggered a TLS strategy')
+            local h=assert(host_state(plan), 'retransmission did not reach circular')
+            assert(h.nstrategy==(c==2 and n==3 and 2 or 1), 'wrong retransmission threshold')
+        end
+    end
+end)
+
+check('TCP successful incoming data resets earlier failure',function()
+    autostate=nil
+    local plan=PLANS.NFQWS_ARGS
+    execute(tcp_event('empty',false,1,TH_RST),plan)
+    local h=assert(host_state(plan), 'RST did not reach circular')
+    assert(h.failure_counter==1)
+    sent={}
+    execute(tcp_event('unknown',false,4097,nil,'server data'),plan)
+    assert(h.failure_counter==nil, 'successful reply did not reset failures')
+    assert(#sent==0, 'server data triggered a tampering action')
+    execute(tcp_event('empty',false,1,TH_RST),plan)
+    assert(h.nstrategy==1 and h.failure_counter==1)
+end)
+
+check('HTTP handlers still execute before circular',function()
+    autostate=nil; sent={}
+    local payload='GET / HTTP/1.1\r\nHost: example.com\r\n\r\n'
+    local d=connection(false,'http_req',payload)
+    assert(execute(d,PLANS.NFQWS_ARGS)==VERDICT_DROP)
+    assert(#sent==3, 'expected HTTP fake and two split segments')
+    assert(sent[1].payload==tls_clienthello2)
+end)
+
+check('UDP 443 independent handlers survive circular on every strategy',function()
+    local plan=PLANS.NFQWS_ARGS_QUIC
+    for _,kind in ipairs({'discord_ip_discovery','stun','wireguard_initiation','dht'}) do
+        autostate=nil
+        for c=1,3 do
+            local d=connection(true,kind,string.rep('x',120))
+            for n=1,4 do
+                d.track.pos.direct.pcounter=n
+                sent={}
+                execute(d,plan)
+                assert(#sent==1 and sent[1].payload==zero64, 'independent fake lost or QUIC action leaked')
+            end
+        end
+        assert(host_state(plan).nstrategy==2)
+    end
+end)
+
+check('QUIC incoming reply resets failures without sending packets',function()
+    autostate=nil
+    local plan=PLANS.NFQWS_ARGS_QUIC
+    local d=connection(true,'unknown','encrypted data')
+    d.track.pos.direct.pcounter=4
+    execute(d,plan)
+    local h=assert(host_state(plan), 'unknown UDP payload did not reach circular')
+    assert(h.failure_counter==1)
+    d=connection(true,'unknown','server data')
+    d.outgoing=false
+    d.track.pos.direct.pcounter=2
+    sent={}
+    assert(execute(d,plan)==VERDICT_PASS)
+    assert(#sent==0 and h.failure_counter==nil, 'reply was tampered with or not counted as success')
+end)
+
 for _,ipv6 in ipairs({false,true}) do
     for _,failure in ipairs({0,1,2}) do
         check('QUIC fragments IPv'..(ipv6 and '6' or '4')..' send failure='..failure,function()
