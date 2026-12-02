@@ -48,12 +48,12 @@ original = [
     "hostfakesplit:tcp_md5:tcp_ts_up:strategy=3",
 ]
 first_strategy = [
-    "fake:blob=stun2:repeats=8:tcp_ts=-600000:tcp_ts_up:strategy=1",
-    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up:strategy=1",
+    "fake:blob=stun2:repeats=8:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000:strategy=1",
+    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000:strategy=1",
     "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2:strategy=1",
 ]
 second_strategy = [
-    "fake:blob=tls_clienthello:repeats=8:ip_id=zero:tcp_ts=-600000:tcp_ts_up:strategy=2",
+    "fake:blob=tls_clienthello:repeats=8:ip_id=zero:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000:strategy=2",
     "multisplit:ip_id=zero:pos=1:seqovl=681:seqovl_pattern=tls_clienthello:strategy=2",
 ]
 expected = first_strategy + second_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 2) for s in original]
@@ -61,7 +61,7 @@ assert sum(p["func"] == "circular" for p in plan) == 1
 for kind in ("tls_client_hello", "mtproto_initial"):
     assert [p["spec"] for p in plan if kind in p["payload_filter"].split(",") and "strategy" in p["arg"]] == (expected if kind == "tls_client_hello" else expected[:-2] + ["multisplit:pos=1:strategy=5"])
 assert [p["spec"] for p in plan if p["payload_filter"] == "http_req"] == [
-    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up",
+    "fake:blob=tls_clienthello2:repeats=8:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000",
     "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2",
 ]
 

@@ -157,6 +157,36 @@ check('HTTP handlers still execute before circular',function()
     assert(sent[1].payload==tls_clienthello2)
 end)
 
+for _,ipv6 in ipairs({false,true}) do
+    for _,timestamps in ipairs({false,true}) do
+        check('TCP fake fooling IPv'..(ipv6 and '6' or '4')..' timestamps='..tostring(timestamps),function()
+            local checked=0
+            for _,p in ipairs(PLANS.NFQWS_ARGS) do
+                if p.func=='fake' and p.arg.tcp_ts then
+                    sent={}
+                    local d=connection(false,'tls_client_hello',tls_clienthello,ipv6)
+                    if timestamps then
+                        d.dis.tcp.options={{kind=TCP_KIND_TS,data=bu32(700000)..bu32(123)}}
+                    end
+                    apply_execution_plan(d,p)
+                    fake(nil,d)
+                    assert(#sent==1, 'fake action did not send')
+                    assert(sent[1].tcp.th_seq==11000, 'fake has original sequence without timestamp protection')
+                    assert(d.dis.tcp.th_seq==1000, 'original sequence was modified')
+                    local idx=find_tcp_option(sent[1].tcp.options,TCP_KIND_TS)
+                    if timestamps then
+                        assert(idx and u32(sent[1].tcp.options[idx].data)==100000, 'timestamp fooling lost')
+                    else
+                        assert(not idx, 'timestamp added to a session without timestamps')
+                    end
+                    checked=checked+1
+                end
+            end
+            assert(checked==4, 'HTTP/TCP timestamp fake coverage changed')
+        end)
+    end
+end
+
 check('UDP 443 independent handlers survive circular on every strategy',function()
     local plan=PLANS.NFQWS_ARGS_QUIC
     for _,kind in ipairs({'discord_ip_discovery','stun','wireguard_initiation','dht'}) do
