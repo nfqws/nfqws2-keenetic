@@ -34,11 +34,16 @@ end
 local function execute(d, plan)
     local verdict=VERDICT_PASS
     for i,p in ipairs(plan) do
-        if payload_match_filter(d.l7payload,p.payload_filter) and pos_check_range(d,p.range) then
+        local range=d.outgoing and p.range_out or p.range_in
+        if pos_check_range(d,range) and payload_match_filter(d.l7payload,p.payload_filter) then
             apply_execution_plan(d,p)
             if p.func=='circular' then
                 d.plan={}
-                for j=i+1,#plan do d.plan[#d.plan+1]=deepcopy(plan[j]) end
+                for j=i+1,#plan do
+                    local child=deepcopy(plan[j])
+                    child.range=d.outgoing and child.range_out or child.range_in
+                    d.plan[#d.plan+1]=child
+                end
                 -- Stable host key; keep production per-host/per-connection counters.
                 d.arg.hostkey='runtime_test_hostkey'
                 return verdict_aggregate(verdict,circular(nil,d))
@@ -214,8 +219,9 @@ check('QUIC incoming reply resets failures without sending packets',function()
     assert(h.failure_counter==1)
     d=connection(true,'unknown','server data')
     d.outgoing=false
-    d.track.pos.direct.pcounter=2
     sent={}
+    assert(execute(d,plan)==VERDICT_PASS and h.failure_counter==1, 'first reply reset failures')
+    d.track.pos.direct.pcounter=2
     assert(execute(d,plan)==VERDICT_PASS)
     assert(#sent==0 and h.failure_counter==nil, 'reply was tampered with or not counted as success')
 end)

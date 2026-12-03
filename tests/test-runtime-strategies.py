@@ -7,6 +7,7 @@ network sends intercepted. TEST_CONFIG can select a pre-fix configuration.
 """
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -27,27 +28,36 @@ def lua(value):
     return json.dumps(value)
 
 
+def packet_range(value):
+    if value in ("a", "x"):
+        start = end = dict(mode=value, pos=0)
+        exclusive = False
+    else:
+        match = re.fullmatch(r"([-<])([ns])([0-9]+)", value)
+        assert match, f"Unsupported test range {value}"
+        start = dict(mode="a", pos=0)
+        end = dict(mode=match[2], pos=int(match[3]))
+        exclusive = match[1] == "<"
+    return {"from": start, "to": end, "upper_cutoff": exclusive}
+
+
 def plan(text):
     result = []
     payload = "all"
-    limit = dict(mode="a", pos=0)
-    exclusive = False
+    ranges = {"in": packet_range("x"), "out": packet_range("a")}
     for token in shlex.split(text, comments=True):
         if token.startswith("--payload="):
             payload = token.split("=", 1)[1]
-        elif token.startswith("--out-range="):
-            value = token.split("=", 1)[1]
-            assert value == "<n2", f"Add range parsing for {value}"
-            limit = dict(mode="n", pos=2)
-            exclusive = True
+        elif token.startswith(("--in-range=", "--out-range=")):
+            option, value = token.split("=", 1)
+            ranges[option[2:-6]] = packet_range(value)
         elif token.startswith("--lua-desync="):
             parts = token.split("=", 1)[1].split(":")
             args = dict((p.split("=", 1) + [""])[:2] for p in parts[1:])
             result.append(dict(func=parts[0], func_n=len(result)+1,
                                func_instance=f"instance_{len(result)+1}", arg=args,
                                payload_filter=payload,
-                               range={"from": dict(mode="a", pos=0), "to": limit.copy(),
-                                      "upper_cutoff": exclusive}))
+                               range_in=ranges["in"], range_out=ranges["out"]))
     return result
 
 
