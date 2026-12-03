@@ -450,7 +450,7 @@ dig +short HTTPS example.com
 
 ### Роутер перезагружается на MediaTek (Kernel BUG в pskb_expand_head)
 
-На роутерах MediaTek (Xiaomi AX6S/AX3200, mt7622 и другие) с OpenWrt при просмотре YouTube может возникать паника ядра:
+На роутерах MediaTek (Xiaomi AX6S/AX3200, mt7622 и другие) с OpenWrt может возникать паника ядра:
 
 ```text
 Kernel BUG at pskb_expand_head
