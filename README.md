@@ -448,6 +448,36 @@ dig +short HTTPS example.com
 4. `Failed to download the package list from https://nfqws.github.io/nfqws2-keenetic/all/Packages.gz`<br/>
    Скорее всего не устеновлен пакет `wget-ssl`. Если вы уверены, что он установлен – переустановите его: `opkg install --force-reinstall wget-ssl`
 
+### Роутер перезагружается на MediaTek (Kernel BUG в pskb_expand_head)
+
+На роутерах MediaTek (Xiaomi AX6S/AX3200, mt7622 и другие) с OpenWrt может возникать паника ядра:
+
+```text
+Kernel BUG at pskb_expand_head
+Call trace:
+ ...
+ ip_forward
+ ...
+ nfnetlink_queue
+ netlink_sendmsg
+```
+
+Это не ошибка конфигурации nfqws2. Пакет возвращается из NFQUEUE, `ip_forward()` вызывает `skb_cow()`, а в `pskb_expand_head()` стоит `BUG_ON(skb_shared(skb))`. В ядрах 6.6/6.12, которые использует OpenWrt, эта проверка всё ещё приводит к panic. Подтверждение и расшифровка стека: [#81](https://github.com/nfqws/nfqws2-keenetic/issues/81), [openwrt#26151](https://github.com/openwrt/openwrt/issues/26151), [openwrt#25935](https://github.com/openwrt/openwrt/issues/25935).
+
+Что можно сделать:
+
+1. Проверить и выключить `rx-gro-list` на WAN и нижних интерфейсах `br-lan`:
+   ```sh
+   ethtool -k wan | grep rx-gro-list
+   ethtool -K wan rx-gro-list off
+   ```
+   Выше приведён пример для `wan`. Повторите проверку и отключение для остальных интерфейсов, на которых `rx-gro-list` включён, включая Ethernet- и Wi-Fi-интерфейсы LAN. Имена интерфейсов зависят от устройства.
+
+   Это подтверждённый обход: в [openwrt#26151](https://github.com/openwrt/openwrt/issues/26151) после отключения `rx-gro-list` на всех сетевых интерфейсах при сохранении обычного GRO роутер оставался стабилен более пяти недель; при повторном включении падения возвращались. Настройка не сохраняется после перезагрузки — её нужно повторять при `ifup` (hotplug-скрипт) или отключать `rx-gro-list` на уровне прошивки.
+2. Патч ядра [`c7d8bc3dd511`](https://github.com/torvalds/linux/commit/c7d8bc3dd511) предотвращает панику в этой точке: вместо `BUG_ON()` функция возвращает `-EINVAL`, и пакет отбрасывается. Причина появления shared skb при этом остаётся отдельной проблемой. В стабильных 6.6/6.12 этого патча пока нет; в OpenWrt отправлены бэкпорты для 6.6 ([#27144](https://github.com/openwrt/openwrt/pull/27144)), 6.12 ([#27145](https://github.com/openwrt/openwrt/pull/27145)) и 6.18 ([#27146](https://github.com/openwrt/openwrt/pull/27146)). Пока они не влиты, для собственной сборки патч можно применить вручную.
+
+`panic_on_oops=0` не поможет: BUG в interrupt context всё равно приводит к panic.
+
 ### Как использовать несколько стратегий
 
 Можно добавить дополнительные стратегии в опции `NFQWS_ARGS_CUSTOM` в конфиге и разделять их параметром `--new`.
