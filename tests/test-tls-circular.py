@@ -44,7 +44,7 @@ original = [
     "multisplit:pos=1,midsld:seqovl=1:seqovl_pattern=tls_clienthello:tcp_ts_up:strategy=1",
     "fake:blob=0x00000000:tcp_ack=-66000:tls_mod=rnd,dupsid,sni=www.google.com:repeats=2:strategy=2",
     "multisplit:pos=1,midsld:strategy=2",
-    "hostfakesplit:host=ozon.ru:midhost=host-2:seqovl=sniext+3:seqovl_pattern=tls_clienthello:badsum:tcp_md5:tcp_ts_up:strategy=3",
+    "hostfakesplit:host=ozon.ru:seqovl=sniext+3:seqovl_pattern=tls_clienthello:badsum:tcp_md5:tcp_ts_up:strategy=3",
     "hostfakesplit:tcp_md5:tcp_ts_up:strategy=3",
 ]
 first_strategy = [
