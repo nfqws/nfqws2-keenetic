@@ -53,8 +53,8 @@ first_strategy = [
     "multisplit:pos=1:seqovl=664:seqovl_pattern=tls_clienthello2:strategy=1",
 ]
 second_strategy = [
-    "fake:blob=tls_clienthello:repeats=8:ip_id=zero:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000:strategy=2",
-    "multisplit:ip_id=zero:pos=1:seqovl=681:seqovl_pattern=tls_clienthello:strategy=2",
+    "fake:blob=tls_clienthello:repeats=8:tcp_ts=-600000:tcp_ts_up:tcp_seq=10000:strategy=2",
+    "multisplit:pos=1:seqovl=681:seqovl_pattern=tls_clienthello:strategy=2",
 ]
 expected = first_strategy + second_strategy + [s.rsplit("=", 1)[0] + "=" + str(int(s.rsplit("=", 1)[1]) + 2) for s in original]
 assert sum(p["func"] == "circular" for p in plan) == 1
