@@ -1,9 +1,15 @@
 #!/bin/sh
 
 PIDFILE="/opt/var/run/nfqws2.pid"
-if [ ! -f "$PIDFILE" ] || ! kill -0 $(cat "$PIDFILE") 2>/dev/null; then
-  exit 0
-fi
+# Numeric check, like is_running in the init script: an empty pidfile would hand kill
+# extra arguments, and a PID recycled by an unrelated process would make the hook
+# install rules for a daemon that is gone. With --queue-bypass that reads as a
+# working service that filters nothing.
+PID=$(cat "$PIDFILE" 2>/dev/null)
+case "$PID" in
+  ''|*[!0-9]*) exit 0 ;;
+esac
+kill -0 "$PID" 2>/dev/null || exit 0
 if [ "$table" != "mangle" ] && [ "$table" != "nat" ]; then
   exit 0
 fi
