@@ -19,6 +19,11 @@ UDP_PORTS=443
 # Minimal stateful iptables replacement. Only jumps between built-in chains
 # are tracked, which is enough to exercise the add/remove logic.
 mock_firewall() {
+  # $1 is the firewall command, and it takes part in the key: with shared keys a
+  # v4 teardown deletes the state a v6 start created, and a missing v6 teardown
+  # becomes invisible.
+  cmd=$1
+  shift
   printf '%s\n' "$*" >> "$work/commands"
 
   action=$4
@@ -39,7 +44,7 @@ mock_firewall() {
   [ "$6" = "-j" ] && target=$7
   [ -n "$target" ] || return 0
 
-  key="$table:$chain:$target"
+  key="$cmd:$table:$chain:$target"
   case "$action" in
     -C)
       test -f "$work/state/$key"
@@ -52,8 +57,8 @@ mock_firewall() {
       ;;
   esac
 }
-iptables() { mock_firewall "$@"; }
-ip6tables() { mock_firewall "$@"; }
+iptables() { mock_firewall iptables "$@"; }
+ip6tables() { mock_firewall ip6tables "$@"; }
 
 reset_commands() {
   : > "$work/commands"
@@ -77,16 +82,27 @@ fi
 
 # Stop removes jumps from current and legacy chains.
 reset_commands
-for chain in mangle:PREROUTING:$IPT_GROUP_PRE mangle:INPUT:$IPT_GROUP_PRE \
-             mangle:FORWARD:$IPT_GROUP_PRE mangle:POSTROUTING:$IPT_GROUP_POST \
-             nat:POSTROUTING:$IPT_GROUP_NAT; do
+for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+             iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
+             iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   : > "$work/state/$chain"
 done
 _firewall_stop iptables
-for chain in mangle:PREROUTING:$IPT_GROUP_PRE mangle:INPUT:$IPT_GROUP_PRE \
-             mangle:FORWARD:$IPT_GROUP_PRE mangle:POSTROUTING:$IPT_GROUP_POST \
-             nat:POSTROUTING:$IPT_GROUP_NAT; do
+for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+             iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
+             iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   test ! -f "$work/state/$chain" || fail "jump $chain was not removed"
 done
+
+# IPv6 teardown must not depend on IPV6_ENABLED: the flag can change between
+# start and stop, and a skipped teardown leaves nfqws_post/nfqws_pre hooked into
+# INPUT/FORWARD forever, queueing IPv6 to a daemon that is gone.
+reset_commands
+IPV6_ENABLED=1
+_firewall_start ip6tables || fail 'ip6tables start failed'
+test -n "$(ls "$work/state")" || fail 'ip6tables start installed no jumps'
+IPV6_ENABLED=0
+firewall_stop
+test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived a stop with IPV6_ENABLED=0'
 
 printf '%s\n' 'Firewall reply chain checks passed'

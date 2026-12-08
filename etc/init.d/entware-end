@@ -71,4 +71,7 @@ case "$1" in
     ;;
   *)
     echo "Usage: $0 {start|stop|restart|status}"
+    # Non-zero: the ndm hook calls firewall_"$type", and an empty or unexpected
+    # $type must not be reported as success.
+    exit 1
 esac
