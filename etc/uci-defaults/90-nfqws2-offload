@@ -1,0 +1,11 @@
+#!/bin/sh
+# OpenWrt commits uci-defaults before it starts services.
+command -v fw4 >/dev/null || exit 0
+uci -q get firewall.nfqws2_offload >/dev/null && exit 0
+
+uci batch <<'UCI'
+set firewall.nfqws2_offload=include
+set firewall.nfqws2_offload.type=script
+set firewall.nfqws2_offload.path=/usr/share/nfqws2/flow-offload.sh
+set firewall.nfqws2_offload.fw4_compatible=1
+UCI
