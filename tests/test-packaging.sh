@@ -41,6 +41,14 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     cmp "fixture/$arch/binaries/linux-${dir/aarch64/arm64}/nfqws2" unpack/opt/usr/bin/nfqws2
     test -x unpack/opt/usr/bin/nfqws2
     cmp fixture/arm64/lua/zapret-lib.lua.gz unpack/opt/etc/nfqws2/lua/zapret-lib.lua.gz
+    # opkg extracts as root and restores the owner recorded in the archive.
+    # Without --owner=0 --group=0 --numeric-owner tar writes the builder, which in
+    # CI is uid 1001: the conf, the init script and the blobs then belong to a uid
+    # the router does not know, and on a multi-user x86 host to a real local user
+    # who can edit the conf that root's init script sources.
+    listing=$(tar -tvzf unpack/data.tar.gz)
+    bad=$(printf '%s\n' "$listing" | awk '$2 != "0/0" {print $2; exit}')
+    test -z "$bad" || { echo "data.tar.gz is owned by $bad, not 0/0" >&2; exit 1; }
     rm -rf unpack
 done
 for dir in out/all/data/opt out/openwrt/data; do

@@ -93,7 +93,12 @@ _ipk:
 	make _conffiles
 	make _control
 	make _scripts
-	cd out/$(BUILD_DIR)/control; tar czvf ../control.tar.gz .; cd ../../..
+	# --owner/--group/--numeric-owner: tar records the builder, and in CI that is
+	# the runner's uid (1001). opkg extracts as root and restores it, leaving the
+	# conf, the init script and the blobs owned by a uid the router does not know
+	# - and owned by a real local user on multi-user x86 hosts, where root sources
+	# that conf. Normalizing also makes the package reproducible.
+	cd out/$(BUILD_DIR)/control; tar czvf ../control.tar.gz --owner=0 --group=0 --numeric-owner .; cd ../../..
 
 	# data.tar.gz
 	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/var/log
@@ -115,12 +120,12 @@ _ipk:
 
 	make _lua
 
-	cd out/$(BUILD_DIR)/data; tar czvf ../data.tar.gz .; cd ../../..
+	cd out/$(BUILD_DIR)/data; tar czvf ../data.tar.gz --owner=0 --group=0 --numeric-owner .; cd ../../..
 
 	# ipk
 	echo 2.0 > out/$(BUILD_DIR)/debian-binary
 	cd out/$(BUILD_DIR); \
-	tar czvf ../$(FILENAME) control.tar.gz data.tar.gz debian-binary; \
+	tar czvf ../$(FILENAME) --owner=0 --group=0 --numeric-owner control.tar.gz data.tar.gz debian-binary; \
 	cd ../..
 
 _apk:
