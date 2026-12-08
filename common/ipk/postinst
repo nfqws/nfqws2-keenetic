@@ -27,8 +27,12 @@ isp_interface_func() {
 
 ipv6_enabled_func() {
   # $1 - interface, e.g. eth3
-  enabled=$(ip -f inet6 addr show dev "$1" 2>/dev/null | grep "scope global")
-  return $([ -z "$enabled" ])
+  # `return $(...)` cannot carry a status: the substitution expands to the command's
+  # stdout, which is empty here, so bare `return` falls back to whatever the shell
+  # calls the last command and the polarity becomes shell dependent (inverted under
+  # bash, accidentally correct under dash and busybox ash). grep is the last command,
+  # so its status is the return value: 0 = has a global IPv6 address.
+  ip -f inet6 addr show dev "$1" 2>/dev/null | grep -q "scope global"
 }
 
 install_config_func() {
@@ -80,18 +84,20 @@ install_binary_func() {
     esac
   fi
 
-  if [ -z $ARCH ]; then
+  if [ -z "$ARCH" ]; then
     ARCH=$(uname -m | grep -oE 'mips|mipsel|mips64|aarch64|armv7|i386|i686|x86_64')
-    if [ "$ARCH" == "mips" ]; then
+    # `=` not `==`: POSIX test rejects `==`, and dash fails the comparison closed,
+    # which would leave a soft-float MediaTek on the hard-float mips binary.
+    if [ "$ARCH" = "mips" ]; then
       if grep -qE 'system type.*MediaTek' /proc/cpuinfo; then
         ARCH="mipsel"
       fi
-    elif [ "$ARCH" == "i386" ] || [ "$ARCH" == "i686" ]; then
+    elif [ "$ARCH" = "i386" ] || [ "$ARCH" = "i686" ]; then
       ARCH="x86"
     fi
   fi
 
-  if [ -z $ARCH ]; then
+  if [ -z "$ARCH" ]; then
     echo "Failed to detect architecture"
     exit 1
   fi
@@ -103,10 +109,11 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop entware service
-if [ -f "$INIT_SCRIPT" ]; then
-  stop_func
-fi
+# Stop the service. No existence check here: stop_func tests both init script
+# names, and the Entware-only guard used to skip OpenWrt, whose package installs
+# just nfqws2-keenetic, so the daemon kept running on replaced files and was
+# never restarted after the upgrade.
+stop_func
 
 # Install binary for multiplatform package
 if [ -f "/opt/tmp/nfqws2_binary/nfqws2-x86" ]; then
@@ -116,9 +123,7 @@ fi
 # Install configuration
 install_config_func
 
-# Start entware service
-if [ -f "$INIT_SCRIPT" ]; then
-  start_func
-fi
+# Start the service (both init script names, see stop_func above)
+start_func
 
 exit 0
