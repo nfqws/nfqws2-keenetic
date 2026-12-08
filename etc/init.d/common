@@ -10,9 +10,24 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
-if [ -f "$CONFFILE.run" ]; then
-  . "$CONFFILE.run"
-fi
+# $CONFFILE.run snapshots the config the daemon was started with (POLICY_MARK
+# comes from live ndm state, not from the conf), so the rule-repair paths must
+# read it: rules rebuilt after an ndm rewrite have to match the running daemon,
+# not a conf the user edited in between. The start paths must not, because this
+# file is sourced before anything else runs: a snapshot left behind by a crashed
+# daemon overrides the user's edits for the whole run, and create_running_config
+# then writes those stale values straight back, so the edited conf is ignored
+# forever. Drop the snapshot on the start paths, it is rebuilt immediately.
+case "${1:-}" in
+  start|restart)
+    rm -f "$CONFFILE.run"
+    ;;
+  *)
+    if [ -f "$CONFFILE.run" ]; then
+      . "$CONFFILE.run"
+    fi
+    ;;
+esac
 
 is_running() {
   if [ ! -f "$PIDFILE" ]; then
@@ -408,9 +423,12 @@ firewall_ip6tables() {
 firewall_stop() {
   _firewall_stop iptables
 
-  if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne "0" ]; then
-    _firewall_stop ip6tables
-  fi
+  # No IPV6_ENABLED guard here, unlike firewall_ip6tables: the flag can change
+  # between the two calls, and skipping the teardown leaves nfqws_post/nfqws_pre
+  # hooked into INPUT/FORWARD forever, queueing IPv6 to a daemon that is gone.
+  # _firewall_stop swallows every error, so removing rules that were never
+  # installed costs nothing.
+  _firewall_stop ip6tables
 }
 
 system_config() {
