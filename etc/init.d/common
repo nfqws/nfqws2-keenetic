@@ -281,13 +281,17 @@ _startup_args() {
   echo "$args"
 }
 
+nfqueue_limits() {
+  MAX_PKT_IN=15
+  MAX_PKT_OUT_TCP=64
+  MAX_PKT_OUT_UDP=15
+}
+
 _firewall_start() {
   local CMD=$1 # iptables or ip6tables
   local rc=0
-
-  local MAX_PKT_IN=15
-  local MAX_PKT_OUT_TCP=64
-  local MAX_PKT_OUT_UDP=15
+  local MAX_PKT_IN MAX_PKT_OUT_TCP MAX_PKT_OUT_UDP
+  nfqueue_limits
 
   JNFQ="-j NFQUEUE --queue-num $NFQUEUE_NUM --queue-bypass"
   CONN_CHECK="-m mark ! --mark $MARK_PROCESSED"

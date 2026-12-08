@@ -1,0 +1,22 @@
+#!/bin/sh
+
+if [ -n "${IPKG_INSTROOT:-}" ] || [ "${PKG_ROOT:-/}" != / ] || [ "${PKG_UPGRADE:-0}" = 1 ]; then
+  exit 0
+fi
+
+hook=/usr/share/nfqws2/flow-offload.sh
+if [ -f "$hook" ] && grep -qsx 'FLOW_OFFLOAD_CONTROL=1' /var/run/nfqws2.conf.run; then
+  sh "$hook" stop || exit 1
+fi
+
+# Match the complete section installed by uci-defaults, including its option order.
+[ "$(uci -q show firewall.nfqws2_offload)" = "firewall.nfqws2_offload=include
+firewall.nfqws2_offload.type='script'
+firewall.nfqws2_offload.path='$hook'
+firewall.nfqws2_offload.fw4_compatible='1'" ] || exit 0
+
+if ! pending=$(uci changes firewall) || [ -n "$pending" ]; then
+  echo 'Pending firewall changes, please remove firewall.nfqws2_offload manually' >&2
+  exit 0
+fi
+uci delete firewall.nfqws2_offload && uci commit firewall

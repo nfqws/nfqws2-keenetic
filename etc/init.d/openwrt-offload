@@ -1,0 +1,149 @@
+#!/bin/sh
+# fw4 sources this file after loading its rules. Service actions also take
+# fw4's lock, so the handle cannot change under us during a firewall reload.
+hook=/usr/share/nfqws2/flow-offload.sh
+snapshot=/var/run/nfqws2.conf.run
+section=firewall.nfqws2_offload
+chain=nfqws2_offload
+owner=nfqws2-keenetic
+
+warn() {
+  echo "nfqws2 flow offload: $*" >&2
+}
+
+# Use the reply tuple's source port in both directions, including after DNAT.
+guards() {
+  local proto="$1" ports="$2" limit="$3" iface direction device match
+  [ -n "$ports" ] || return 0
+  case "$ports" in *[!0-9,:]*) return 1 ;; esac
+  ports=$(echo "$ports" | sed 's/^:/0:/; s/,:/,0:/g; s/:$/:65535/; s/:,/:65535,/g; s/:/-/g') || return 1
+  for iface in $ISP_INTERFACE; do
+    case "$iface" in *[!a-zA-Z0-9_.:+-]*) return 1 ;; esac
+    case "$iface" in *+) iface="${iface%+}*" ;; esac
+    for direction in original reply; do
+      device=oifname
+      [ "$direction" = original ] || device=iifname
+      match="$family meta l4proto $proto ct direction $direction $device \"$iface\" ct reply proto-src { $ports }"
+      printf '%s\n' \
+        "add rule inet fw4 $chain $match ct original packets <= $limit return" \
+        "add rule inet fw4 $chain $match ct reply packets <= $MAX_PKT_IN return" || return 1
+    done
+  done
+}
+
+apply_rules() {
+  local rules="$1" forward handle managed existing batch tables
+  if ! forward=$(nft -a list chain inet fw4 forward 2>/dev/null); then
+    # A stopped firewall has no table. Other failures must remain retryable.
+    tables=$(nft list tables) || return 1
+    if echo "$tables" | grep -Fxq 'table inet fw4'; then
+      warn "cannot read inet fw4 forward"
+      return 1
+    fi
+    return 0
+  fi
+  handle=$(echo "$forward" | sed -nE 's/^[[:space:]]*meta l4proto \{ tcp, udp \} flow (add|offload) @ft # handle ([0-9]+)$/\2/p')
+  managed=$(echo "$forward" | sed -nE "s/^[[:space:]]*meta l4proto \\{ tcp, udp \\} jump $chain comment \"$owner\" # handle ([0-9]+)$/\\1/p")
+  # A second match leaves a newline. Never guess which rule to replace.
+  case "$handle$managed" in *[!0-9]*) return 1 ;; esac
+  [ -z "$handle" ] || [ -z "$managed" ] || return 1
+
+  # fw4 reload flushes rules but can leave our empty chain behind.
+  existing=$(nft list chain inet fw4 "$chain" 2>/dev/null) || existing=
+  if [ -n "$existing" ] && ! echo "$existing" | sed -n '3p' | grep -Eq "^[[:space:]]*comment \"$owner\";?$"; then
+    warn "foreign chain $chain, leaving it untouched"
+    return 1
+  fi
+
+  batch=
+  if [ -s "$rules" ] && [ -n "$handle$managed" ]; then
+    if [ -z "$existing" ]; then
+      batch="create chain inet fw4 $chain { comment \"$owner\"; }"
+    fi
+    if [ -n "$handle" ]; then
+      batch="$batch
+replace rule inet fw4 forward handle $handle meta l4proto { tcp, udp } jump $chain comment \"$owner\""
+    fi
+    batch="$batch
+flush chain inet fw4 $chain
+include \"$rules\"
+add rule inet fw4 $chain flow add @ft"
+  else
+    if [ -s "$rules" ] && echo "$forward" | grep -q ' @ft'; then
+      warn "unrecognized fw4 offload rule, leaving it untouched"
+    fi
+    if [ -n "$managed" ]; then
+      batch="replace rule inet fw4 forward handle $managed meta l4proto { tcp, udp } flow add @ft"
+    fi
+    if [ -n "$existing" ]; then
+      batch="$batch
+flush chain inet fw4 $chain
+delete chain inet fw4 $chain"
+    fi
+  fi
+  [ -z "$batch" ] || printf '%s\n' "$batch" | nft -f -
+}
+
+# Reapply the same ports and packet limits that NFQUEUE used at startup.
+apply_snapshot() (
+  local file="$1" family rules
+  FLOW_OFFLOAD_CONTROL=0
+  if [ -f "$file" ]; then
+    . "$file" || return 1
+  fi
+  if [ "$FLOW_OFFLOAD_CONTROL" != 1 ]; then
+    apply_rules ""
+    return
+  fi
+
+  family='meta nfproto ipv4'
+  if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne 0 ]; then family=; fi
+  set -f
+  rules=$(mktemp /var/run/nfqws2-offload.XXXXXX) || return 1
+  trap 'rm -f "$rules"' EXIT
+  guards tcp "$TCP_PORTS" "$MAX_PKT_OUT_TCP" >"$rules" &&
+    guards udp "$UDP_PORTS" "$MAX_PKT_OUT_UDP" >>"$rules" &&
+    apply_rules "$rules"
+)
+
+publish_snapshot() {
+  local candidate="$1" active="$2"
+  if [ "${FLOW_OFFLOAD_CONTROL:-0}" = 1 ]; then
+    if [ "$(uci -q get "$section")" != include ] ||
+       [ "$(uci -q get "$section.path")" != "$hook" ] ||
+       [ "$(uci -q get "$section.type")" != script ] ||
+       [ "$(uci -q get "$section.enabled" || echo 1)" != 1 ] ||
+       [ "$(uci -q get "$section.fw4_compatible" || echo 1)" != 1 ]; then
+      warn "check the firewall4 include $section for $hook"
+      return 1
+    fi
+    printf '%s\n' FLOW_OFFLOAD_CONTROL=1 "MAX_PKT_IN=$MAX_PKT_IN" \
+      "MAX_PKT_OUT_TCP=$MAX_PKT_OUT_TCP" "MAX_PKT_OUT_UDP=$MAX_PKT_OUT_UDP" >>"$candidate" || return 1
+  fi
+  apply_snapshot "$candidate" || return 1
+  if ! mv -f "$candidate" "$active"; then
+    apply_snapshot "$active"
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  start|stop)
+    {
+      flock -x 9 || exit 1
+      if [ "$1" = start ]; then
+        publish_snapshot "$2" "$3"
+      else
+        # A concurrent fw4 reload must not reapply the stopped service's rules.
+        rm -f "$snapshot" || exit 1
+        apply_rules ""
+      fi
+    } 9>/var/run/fw4.lock
+    ;;
+  *)
+    # Only an explicit disable or stop needs to restore the stock rule.
+    if grep -qsx 'FLOW_OFFLOAD_CONTROL=1' "$snapshot"; then
+      apply_snapshot "$snapshot"
+    fi
+    ;;
+esac

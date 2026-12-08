@@ -45,7 +45,7 @@ _scripts:
 	@if [[ "$(BUILD_DIR)" == "openwrt" ]]; then \
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/preinst; \
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/postinst; \
-		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/prerm; \
+		cp common/ipk/openwrt-prerm out/$(BUILD_DIR)/control/prerm; \
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/postrm; \
 	fi
 
@@ -134,6 +134,11 @@ _apk:
 
 	cp -r etc/nfqws2 out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2
 	sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/nfqws2.conf
+	@printf '\n# Delay OpenWrt fw4 flow offload until the NFQUEUE packet windows end\nFLOW_OFFLOAD_CONTROL=0\n' >> out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/nfqws2.conf
+	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/usr/share/nfqws2
+	cp etc/init.d/openwrt-offload out/$(BUILD_DIR)/data$(ROOT_DIR)/usr/share/nfqws2/flow-offload.sh
+	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/uci-defaults
+	cp etc/uci-defaults/90-nfqws2-offload out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/uci-defaults/
 	make _startup
 	make _binary-multi
 	make _lua
