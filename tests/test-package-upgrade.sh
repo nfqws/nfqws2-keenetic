@@ -62,4 +62,30 @@ reset_config
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test ! -s "$TEST_ROOT/stops"
 
+# postinst and prerm must drive the OpenWrt init script too: that package installs
+# only nfqws2-keenetic, so a guard on the Entware name alone leaves the daemon on
+# replaced files with nothing restarting it.
+cat > "$TEST_ROOT/etc/init.d/nfqws2-keenetic" <<'EOF'
+#!/bin/sh
+echo "$1" >> "$TEST_ROOT/calls"
+EOF
+chmod +x "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
+for script in prerm postinst; do
+  sed 's#/opt/#/#g' "$repo/common/ipk/$script" |
+    sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
+        -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" > "$work/$script"
+done
+# Mark the run as an upgrade so install_config_func stays out of this test: it only
+# checks that both scripts reach the OpenWrt init script.
+echo upgrade > "$TEST_ROOT/tmp/nfqws2_install_type"
+reset_config
+
+: > "$TEST_ROOT/calls"
+IPKG_INSTROOT= sh "$work/prerm" >/dev/null
+test "$(cat "$TEST_ROOT/calls")" = stop
+
+: > "$TEST_ROOT/calls"
+IPKG_INSTROOT= sh "$work/postinst" >/dev/null
+test "$(tr '\n' ' ' < "$TEST_ROOT/calls")" = 'stop start '
+
 echo 'Package upgrade stop checks passed'
