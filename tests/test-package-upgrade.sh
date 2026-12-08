@@ -88,4 +88,35 @@ test "$(cat "$TEST_ROOT/calls")" = stop
 IPKG_INSTROOT= sh "$work/postinst" >/dev/null
 test "$(tr '\n' ' ' < "$TEST_ROOT/calls")" = 'stop start '
 
+# Interface detection on a fresh install. `route` prints one line per default
+# route, so a router with a backup WAN gives two: they must collapse to the space
+# separated form the conf documents, because a newline in the sed replacement
+# kills sed and the conf keeps a stale interface. No default route at all must
+# leave the conf alone: an empty ISP_INTERFACE queues nothing, while postinst
+# would still report a successful install.
+#
+# Stubbed as shell functions: busybox ash has a `route` applet, and a builtin
+# beats PATH, so a stub in a directory is invisible under busybox ash.
+cat > "$work/run" <<'EOF'
+#!/bin/sh
+route() { printf "$ROUTE_OUT"; }
+ip() { printf 'inet6 2001:db8::1/64 scope global eth0\n'; }
+. "$1"
+EOF
+fixture_conf() {
+  printf 'CONFIG_VERSION=1\nISP_INTERFACE="eth3"\nIPV6_ENABLED=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+  echo install > "$TEST_ROOT/tmp/nfqws2_install_type"
+}
+conf() { cat "$TEST_ROOT/etc/nfqws2/nfqws2.conf"; }
+
+fixture_conf
+ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 nwg1\n' \
+  sh "$work/run" "$work/postinst" >/dev/null
+conf | grep -q 'ISP_INTERFACE="eth0 nwg1"' || { echo 'two default routes must join with a space' >&2; exit 1; }
+conf | grep -q 'IPV6_ENABLED=1' || { echo 'a global IPv6 address must set IPV6_ENABLED=1' >&2; exit 1; }
+
+fixture_conf
+ROUTE_OUT='' sh "$work/run" "$work/postinst" >/dev/null
+conf | grep -q 'ISP_INTERFACE="eth3"' || { echo 'no default route must leave ISP_INTERFACE alone' >&2; exit 1; }
+
 echo 'Package upgrade stop checks passed'

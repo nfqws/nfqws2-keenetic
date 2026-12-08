@@ -46,6 +46,13 @@ define Package/nfqws2-keenetic/preinst
 $(file <$(PKG_BUILD_DIR)/out/openwrt/control/preinst)
 endef
 
+# packages.mk generates prerm for every build; without this define the SDK
+# silently drops it, and an opkg upgrade (unlike apk, which preinst stops for)
+# replaces the files under a running daemon.
+define Package/nfqws2-keenetic/prerm
+$(file <$(PKG_BUILD_DIR)/out/openwrt/control/prerm)
+endef
+
 define Package/nfqws2-keenetic/postinst
 $(file <$(PKG_BUILD_DIR)/out/openwrt/control/postinst)
 endef
