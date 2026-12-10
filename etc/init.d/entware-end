@@ -32,6 +32,12 @@ start() {
 
 stop() {
   firewall_stop
+  # The snapshot describes the running daemon, so it must not survive a stop that
+  # found nothing running: that branch returns below and left the file in place.
+  # The standalone firewall_iptables / firewall_ip6tables actions source it, so they
+  # would apply the interface, policy mark and queue number of a daemon that is gone.
+  # stop_service on OpenWrt already removes it unconditionally.
+  remove_running_config
 
   if ! is_running; then
     echo 'Service NFQWS2 is not running' >&2
@@ -40,7 +46,6 @@ stop() {
 
   echo 'Stopping NFQWS2 service...'
   kill -15 $(cat "$PIDFILE") && rm -f "$PIDFILE"
-  remove_running_config
 }
 
 case "$1" in
