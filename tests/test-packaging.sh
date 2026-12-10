@@ -41,15 +41,29 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     cmp "fixture/$arch/binaries/linux-${dir/aarch64/arm64}/nfqws2" unpack/opt/usr/bin/nfqws2
     test -x unpack/opt/usr/bin/nfqws2
     cmp fixture/arm64/lua/zapret-lib.lua.gz unpack/opt/etc/nfqws2/lua/zapret-lib.lua.gz
-    # opkg extracts as root and restores the owner recorded in the archive.
-    # Without --owner=0 --group=0 --numeric-owner tar writes the builder, which in
-    # CI is uid 1001: the conf, the init script and the blobs then belong to a uid
-    # the router does not know, and on a multi-user x86 host to a real local user
-    # who can edit the conf that root's init script sources.
-    listing=$(tar -tvzf unpack/data.tar.gz)
-    bad=$(printf '%s\n' "$listing" | awk '$2 != "0/0" {print $2; exit}')
-    test -z "$bad" || { echo "data.tar.gz is owned by $bad, not 0/0" >&2; exit 1; }
     rm -rf unpack
+done
+# opkg extracts as root and restores the owner recorded in the archive. Without
+# --owner=0 --group=0 --numeric-owner tar writes the builder, which in CI is uid 1001:
+# the conf, the init script and the blobs then belong to a uid the router does not know,
+# and on a multi-user x86 host to a real local user who can edit the conf that root's
+# init script sources.
+#
+# Every package comes out of the one _ipk recipe, so the check runs over all three tar
+# sites of all four packages: the outer .ipk and the control and data tars staged for it.
+# The multiarch entry is the point of listing them by hand: it is the package most Keenetic
+# users install, and it is the one this assertion missed while it read the per-arch
+# archives only. Flags dropped for BUILD_DIR=all, and a zero-byte all .ipk, both left the
+# gate green.
+#
+# The awk has no `exit`: an early exit SIGPIPEs its writer under set -o pipefail, which
+# turns a real failure into rc 141 with no message once a listing passes the 64 KiB pipe
+# buffer. Draining the input costs nothing at these sizes.
+# The globs are the whole recipe output, so a new target is covered without editing this.
+for f in out/*.ipk out/*/control.tar.gz out/*/data.tar.gz; do
+    listing=$(tar -tvzf "$f")
+    bad=$(printf '%s\n' "$listing" | awk '$2 != "0/0" {print $2}')
+    test -z "$bad" || { echo "$f is owned by ${bad%%$'\n'*}, not 0/0" >&2; exit 1; }
 done
 for dir in out/all/data/opt out/openwrt/data; do
     test "$(find "$dir/tmp/nfqws2_binary" -type f | wc -l)" -eq 7
