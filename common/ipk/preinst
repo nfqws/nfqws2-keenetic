@@ -4,20 +4,7 @@ CURRENT_VERSION=0  # This variable set by build
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
-# Everything below acts on the installed system: the service, the config, the snapshot
-# and the marker postinst reads. With an offline root those absolute paths belong to the
-# build host and not to the image being assembled, so an offline install changes nothing
-# here. The migration then runs on the first upgrade on the device, where the paths are
-# the real ones.
-#
-# Two signals because neither manager sets both: the OpenWrt SDK exports IPKG_INSTROOT,
-# opkg never does - not for --offline-root, not for -o - and exports PKG_ROOT instead,
-# which is "/" on a normal install. apk exports neither, because it chroots its hooks.
-#
-# What the second signal actually buys: opkg runs no maintainer script at all under
-# offline_root unless --force-postinstall (pkg_run_script returns before the setenv), so
-# PKG_ROOT matters for that flag and for a dest whose root is not "/". Both install
-# against the host without it.
+# Skip host-side changes when installing into an offline root.
 if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
   exit 0
 fi
@@ -34,26 +21,7 @@ elif [ "$INSTALLED_VERSION" -lt "$CURRENT_VERSION" ]; then
   NEED_MIGRATION_CONF=1
 fi
 
-# Set `install` or `upgrade` for postinst script. preinst runs before the payload
-# is unpacked and only the multiarch package ships /opt/tmp (packages.mk
-# _binary-multi), so the directory has to be created here. Both writes have to be
-# checked: without a marker, postinst treats every upgrade as a fresh install and
-# rewrites ISP_INTERFACE and IPV6_ENABLED over the user's values, and a full volume
-# or a read-only mount fails the write silently while preinst still reports success.
-#
-# Written once and before anything else, with its final value: `install` when the
-# config is migrated away, so postinst detects the interface again instead of keeping
-# the values of the schema that is about to be replaced. A marker that cannot be
-# written must not have stopped the service or moved the config already, and a second
-# write after the migration is a second chance to fail half way.
-#
-# The value is not `$1`. opkg passes "install" or "upgrade" there (preinst_configure in
-# libopkg/opkg_install.c), but apk passes a package version (script_args[1] =
-# newpkg->version in apk_db_install_pkg) and OpenWrt registers pre-install on this raw
-# file for apk builds, so the marker used to hold something like 1.5.2 and postinst,
-# which compares it to "install", never detected the interface on an apk install.
-# PKG_UPGRADE is the signal both set: opkg exports it for every maintainer script, and
-# OpenWrt's generated apk pre-upgrade wrapper exports it before inlining this file.
+# Record the final mode before stopping the service or moving its config.
 if [ "$NEED_MIGRATION_CONF" -ne 0 ]; then
   MARKER_VALUE=install
 elif [ "${PKG_UPGRADE:-0}" = "1" ]; then
@@ -72,35 +40,12 @@ if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 
-if [ $NEED_MIGRATION_CONF -ne 0 ]; then
-  MOVED_CONF=0
-  if [ -f "$CONFFILE" ]; then
-    # Old config. The status is the precondition of the message below: a read-only or
-    # full filesystem fails the move, and a reported move that did not happen leaves
-    # the old schema conf under the new package with the snapshot still overriding it.
-    mv "$CONFFILE" "$CONFFILE-old" || {
-      echo "Cannot move $CONFFILE to $CONFFILE-old" >&2
-      exit 1
-    }
-    MOVED_CONF=1
-    echo "Old configuration file was moved to $CONFFILE-old"
-  fi
-
-  # The snapshot the running daemon wrote is in the old schema's terms (it
-  # overrides the conf, see etc/init.d/common), so it must not be sourced on top
-  # of the newly installed config.
-  #
-  # A failure here has to put the conf back. preinst failing means the new version is
-  # never unpacked, so the package still installed is the old one, and a conf that
-  # only exists at $CONFFILE-old is a conf its daemon does not read. `rm -f` refuses
-  # a directory whatever the permissions, so this is reachable for root too.
-  if ! rm -f "$CONFFILE.run"; then
-    echo "Cannot remove $CONFFILE.run" >&2
-    if [ "$MOVED_CONF" -ne 0 ]; then
-      mv "$CONFFILE-old" "$CONFFILE" || echo "Cannot restore $CONFFILE" >&2
-    fi
+if [ $NEED_MIGRATION_CONF -ne 0 ] && [ -f "$CONFFILE" ]; then
+  mv "$CONFFILE" "$CONFFILE-old" || {
+    echo "Cannot move $CONFFILE to $CONFFILE-old" >&2
     exit 1
-  fi
+  }
+  echo "Old configuration file was moved to $CONFFILE-old"
 fi
 
 if [ $NEED_MIGRATION_LIST -ne 0 ]; then
