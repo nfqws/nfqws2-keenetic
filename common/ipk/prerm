@@ -12,9 +12,9 @@ stop_func() {
 }
 
 
-# Stop the service. No existence check here: stop_func tests both init script
-# names, and the Entware-only guard used to skip OpenWrt, whose package installs
-# just nfqws2-keenetic, so an opkg upgrade ran with the daemon on replaced files.
-stop_func
+# Stop entware service
+if [ -f "$INIT_SCRIPT" ]; then
+  stop_func
+fi
 
 exit 0

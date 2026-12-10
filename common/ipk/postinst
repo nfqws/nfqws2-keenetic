@@ -111,11 +111,10 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop the service. No existence check here: stop_func tests both init script
-# names, and the Entware-only guard used to skip OpenWrt, whose package installs
-# just nfqws2-keenetic, so the daemon kept running on replaced files and was
-# never restarted after the upgrade.
-stop_func
+# Stop entware service
+if [ -f "$INIT_SCRIPT" ]; then
+  stop_func
+fi
 
 # Install binary for multiplatform package
 if [ -f "/opt/tmp/nfqws2_binary/nfqws2-x86" ]; then
@@ -125,7 +124,9 @@ fi
 # Install configuration
 install_config_func
 
-# Start the service (both init script names, see stop_func above)
-start_func
+# Start entware service
+if [ -f "$INIT_SCRIPT" ]; then
+  start_func
+fi
 
 exit 0
