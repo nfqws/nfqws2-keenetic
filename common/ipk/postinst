@@ -1,31 +1,19 @@
 #!/bin/sh
 
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
-INIT_SCRIPT="/opt/etc/init.d/S51nfqws2"
-INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 BINFILE="/opt/usr/bin/nfqws2"
+PACKAGE_FORMAT=entware
+case "$PACKAGE_FORMAT" in
+  entware) INIT_SCRIPT="/opt/etc/init.d/S51nfqws2" ;;
+  apk) INIT_SCRIPT="/opt/etc/init.d/nfqws2-keenetic" ;;  # The SDK already attempted a start.
+  ipk) INIT_SCRIPT="" ;;  # OpenWrt starts the service after postinst.
+esac
 
 # Skip host-side changes when installing into an offline root.
 if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
   echo "Offline install (IPKG_INSTROOT=${IPKG_INSTROOT:-} PKG_ROOT=${PKG_ROOT:-}): no service call, no interface detection, no binary selection"
   exit 0
 fi
-
-stop_func() {
-  if [ -f "$INIT_SCRIPT" ]; then
-    $INIT_SCRIPT stop
-  elif [ -f "$INIT_SCRIPT_OWRT" ]; then
-    $INIT_SCRIPT_OWRT stop
-  fi
-}
-
-start_func() {
-  if [ -f "$INIT_SCRIPT" ]; then
-    $INIT_SCRIPT start
-  elif [ -f "$INIT_SCRIPT_OWRT" ]; then
-    $INIT_SCRIPT_OWRT start
-  fi
-}
 
 isp_interface_func() {
   # Keep distinct interfaces in route order.
@@ -127,9 +115,8 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop entware service
 if [ -f "$INIT_SCRIPT" ]; then
-  stop_func
+  "$INIT_SCRIPT" stop
 fi
 
 # Install binary for multiplatform package
@@ -140,9 +127,11 @@ fi
 # Install configuration
 install_config_func
 
-# Start entware service
 if [ -f "$INIT_SCRIPT" ]; then
-  start_func
+  if [ "$PACKAGE_FORMAT" = apk ] && [ "${PKG_UPGRADE:-0}" = 1 ]; then
+    "$INIT_SCRIPT" enabled || exit 0
+  fi
+  exec "$INIT_SCRIPT" start
 fi
 
 exit 0
