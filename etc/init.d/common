@@ -418,6 +418,7 @@ firewall_iptables() (
 firewall_ip6tables() (
   load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
+    _firewall_stop ip6tables
     return
   fi
 
