@@ -10,8 +10,16 @@ if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -z "${IPKG_INSTROOT:-}" ] && [ -x "$INIT_S
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 
-# Set `install` or `upgrade` for postinst script
-echo "$1" > "/opt/tmp/nfqws2_install_type"
+# Set `install` or `upgrade` for postinst script. Not `$1`: opkg passes "install" or
+# "upgrade" there, apk passes a package version, so on apk the marker used to hold something
+# like 1.5.2 and postinst, which compares it to "install", never detected the interface.
+# PKG_UPGRADE is the signal both set: opkg exports it for every maintainer script, and the
+# OpenWrt apk pre-upgrade wrapper exports it before this file.
+if [ "${PKG_UPGRADE:-0}" = "1" ]; then
+  echo "upgrade" > "/opt/tmp/nfqws2_install_type"
+else
+  echo "install" > "/opt/tmp/nfqws2_install_type"
+fi
 
 # Migrations
 NEED_MIGRATION_CONF=0
