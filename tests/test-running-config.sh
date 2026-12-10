@@ -23,6 +23,11 @@ ip6tables() { echo "ip6tables $*" >> "$work/rules"; [ "$4" != -C ]; }
 procd_open_instance() { :; }
 procd_close_instance() { :; }
 procd_set_param() { echo "$*" >> "$work/procd"; }
+# Reload the firewall just before the daemon receives SIGTERM.
+kill() {
+  firewall_iptables >/dev/null
+  command kill "$@"
+}
 fake_daemon() { echo "$*" > "$work/daemon-args"; return 1; }
 STUBS
 
@@ -61,30 +66,23 @@ cmp "$work/before" "$snapshot"
 test ! -s "$work/rules"
 
 TEST_DAEMON="$daemon_argv0" sh "$work/entware" stop >/dev/null
+grep -q -- '--queue-num 300 ' "$work/rules"
 test ! -e "$snapshot"
 test ! -e "$work/run/pid"
 kill "$live" 2>/dev/null || :
 wait "$live" 2>/dev/null || :
 live=
 
-# A stop that finds no daemon running must drop the snapshot as well: that branch in
-# stop() returns before removing it. The snapshot is the state of the running daemon
-# and the standalone firewall_iptables / firewall_ip6tables actions source it, so
-# running one after a crash installed rules for a daemon that is gone.
-echo 'NFQUEUE_NUM=300' > "$snapshot"
-rm -f "$work/run/pid"
-if sh "$work/entware" stop > "$work/out" 2>&1; then
-  echo 'stop with no daemon must exit non-zero' >&2
-  exit 1
-fi
-test ! -e "$snapshot" || { echo 'stop with no daemon left the snapshot behind' >&2; exit 1; }
-# The consequence: a standalone firewall_iptables must use the conf, not the old state.
+# With no daemon, stop clears the snapshot and reports that the service was down.
+cp "$work/before" "$snapshot"
+rc=0
+sh "$work/entware" stop > "$work/out" 2>&1 || rc=$?
+test "$rc" -eq 1
+grep -Fq 'Service NFQWS2 is not running' "$work/out"
+test ! -e "$snapshot"
 : > "$work/rules"
 sh "$work/entware" firewall_iptables >/dev/null
-grep -q -- '--queue-num 301 ' "$work/rules" || {
-  echo 'a stale snapshot leaked into the firewall rules' >&2
-  exit 1
-}
+grep -q -- '--queue-num 301 ' "$work/rules"
 
 # After a crash, restart must pass the edited queue to the daemon.
 cp "$work/before" "$snapshot"
