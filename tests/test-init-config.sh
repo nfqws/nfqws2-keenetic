@@ -75,10 +75,15 @@ test "$(ls -A "$work/run")" = nfqws2.conf.run
 echo 'TCP_PORTS=8443' > "$CONFFILE"
 unset ISP_INTERFACE POLICY_NAME UDP_PORTS
 . "$repo/etc/init.d/common"
-test "$TCP_PORTS" = 443
-test "$ISP_INTERFACE" = 'wan ppp+'
-test "$POLICY_NAME" = 'Test policy'
-test -z "$UDP_PORTS"
+_firewall_start() {
+  test "$TCP_PORTS" = 443
+  test "$ISP_INTERFACE" = 'wan ppp+'
+  test "$POLICY_NAME" = 'Test policy'
+  test -z "$UDP_PORTS"
+}
+firewall_iptables
+firewall_ip6tables
+test "$TCP_PORTS" = 8443
 remove_running_config
 test ! -e "$RUNFILE"
 test "$TCP_PORTS" = 8443
