@@ -73,6 +73,7 @@ if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
 fi
 
 if [ $NEED_MIGRATION_CONF -ne 0 ]; then
+  MOVED_CONF=0
   if [ -f "$CONFFILE" ]; then
     # Old config. The status is the precondition of the message below: a read-only or
     # full filesystem fails the move, and a reported move that did not happen leaves
@@ -81,13 +82,25 @@ if [ $NEED_MIGRATION_CONF -ne 0 ]; then
       echo "Cannot move $CONFFILE to $CONFFILE-old" >&2
       exit 1
     }
+    MOVED_CONF=1
     echo "Old configuration file was moved to $CONFFILE-old"
   fi
 
   # The snapshot the running daemon wrote is in the old schema's terms (it
   # overrides the conf, see etc/init.d/common), so it must not be sourced on top
   # of the newly installed config.
-  rm -f "$CONFFILE.run" || { echo "Cannot remove $CONFFILE.run" >&2; exit 1; }
+  #
+  # A failure here has to put the conf back. preinst failing means the new version is
+  # never unpacked, so the package still installed is the old one, and a conf that
+  # only exists at $CONFFILE-old is a conf its daemon does not read. `rm -f` refuses
+  # a directory whatever the permissions, so this is reachable for root too.
+  if ! rm -f "$CONFFILE.run"; then
+    echo "Cannot remove $CONFFILE.run" >&2
+    if [ "$MOVED_CONF" -ne 0 ]; then
+      mv "$CONFFILE-old" "$CONFFILE" || echo "Cannot restore $CONFFILE" >&2
+    fi
+    exit 1
+  fi
 fi
 
 if [ $NEED_MIGRATION_LIST -ne 0 ]; then

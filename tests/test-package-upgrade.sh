@@ -139,7 +139,47 @@ test "$rc" -eq 7
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
 test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
 
+# A snapshot that cannot be removed must not leave the old package without its
+# config. preinst failing means the new version is never unpacked, so the package
+# still installed is the old one, and a conf that only exists at -old is a conf its
+# daemon does not read. Staged as a directory: `rm -f` refuses one whatever the
+# permissions, so the case bites for root too.
+reset_config
+printf 'ISP_INTERFACE="eth3"\n' >> "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+# An earlier case leaves a snapshot file here, and mkdir cannot replace it.
+rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+mkdir -p "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+rc=0
+PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null 2>&1 || rc=$?
+test "$rc" -ne 0 || { echo 'preinst must fail when the snapshot cannot be removed' >&2; exit 1; }
+grep -q 'ISP_INTERFACE="eth3"' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" ||
+  { echo 'a failed snapshot removal must put the config back' >&2; exit 1; }
+test ! -e "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" ||
+  { echo 'the restored config must not stay at -old' >&2; exit 1; }
+rmdir "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
 
+# Same failure with no conf of this run: the -old left by an earlier migration is the
+# retired old-schema conf, and moving it back is what the migration exists to prevent. An
+# unguarded restore resurrects it, and the snapshot that could not be removed overrides it.
+reset_config
+# No OpenWrt init script: the stop gate is skipped, so the run reaches the snapshot
+# removal, which is the point of this case. With the stub in place its `test -f` on the
+# conf that this case deletes fails the stop, preinst exits at the gate and rc is
+# non-zero for a reason that has nothing to do with the snapshot.
+rm -f "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
+rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+printf 'CONFIG_VERSION=0\nISP_INTERFACE="eth1 retired-schema"\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+mkdir -p "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+rc=0
+PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null 2>&1 || rc=$?
+test "$rc" -ne 0 || { echo 'preinst must fail when the snapshot cannot be removed' >&2; exit 1; }
+test ! -s "$TEST_ROOT/stops" || { echo 'this case must reach the snapshot removal, not the stop gate' >&2; exit 1; }
+test ! -e "$TEST_ROOT/etc/nfqws2/nfqws2.conf" ||
+  { echo 'a restore must not resurrect a -old this run never moved' >&2; exit 1; }
+test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" ||
+  { echo 'the earlier migration backup must survive' >&2; exit 1; }
+rmdir "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
 make_init_stub
 
 # An absent old init script is harmless (e.g. a previously incomplete install).
