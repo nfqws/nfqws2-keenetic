@@ -145,6 +145,7 @@ create_running_config() {
 
 remove_running_config() {
   rm -f "$RUNFILE"
+  . "$CONFFILE"
 }
 
 kernel_modules() {

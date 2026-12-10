@@ -84,7 +84,9 @@ _firewall_start() {
 firewall_iptables
 firewall_ip6tables
 test "$TCP_PORTS" = 8443
+# restart must pick up edits saved while stop was removing firewall rules.
+echo 'TCP_PORTS=9443' > "$CONFFILE"
 remove_running_config
 test ! -e "$RUNFILE"
-test "$TCP_PORTS" = 8443
+test "$TCP_PORTS" = 9443
 printf '%s\n' 'Running config checks passed'
