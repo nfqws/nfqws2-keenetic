@@ -37,6 +37,20 @@ done
 reset_args
 NFQWS_ARGS_CUSTOM='--filter-tcp=80 --new --filter-tcp=443'
 validate_config
+
+USER=test
+NFQUEUE_NUM=300
+ISP_INTERFACE=eth0
+LOG_DEBUG_PATH=
+for LOG_LEVEL in '' 0 1; do
+  args=$(_startup_args 2> "$work/error")
+  test ! -s "$work/error" || { cat "$work/error" >&2; exit 1; }
+  expected=
+  if [ "$LOG_LEVEL" = 1 ]; then expected=--debug=syslog; fi
+  debug=$(printf '%s\n' "$args" | tr ' ' '\n' | sed -n '/^--debug/p')
+  test "$debug" = "$expected" || { echo "LOG_LEVEL='$LOG_LEVEL': expected '$expected', got '$debug'" >&2; exit 1; }
+done
+
 printf '%s\n' 'Config validation checks passed'
 
 RUNFILE="$work/snapshot"

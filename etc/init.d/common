@@ -238,7 +238,7 @@ _startup_args() {
   fi
 
   # Logging
-  if [ "$LOG_LEVEL" -eq "1" ]; then
+  if [ -n "$LOG_LEVEL" ] && [ "$LOG_LEVEL" -eq "1" ]; then
     if [ -n "$LOG_DEBUG_PATH" ]; then
       args="--debug=$LOG_DEBUG_PATH $args"
     else
@@ -285,9 +285,9 @@ _firewall_start() {
   local CMD=$1 # iptables or ip6tables
   local rc=0
 
-  MAX_PKT_IN=15
-  MAX_PKT_OUT_TCP=64
-  MAX_PKT_OUT_UDP=15
+  local MAX_PKT_IN=15
+  local MAX_PKT_OUT_TCP=64
+  local MAX_PKT_OUT_UDP=15
 
   JNFQ="-j NFQUEUE --queue-num $NFQUEUE_NUM --queue-bypass"
   CONN_CHECK="-m mark ! --mark $MARK_PROCESSED"
