@@ -47,7 +47,7 @@ $(file <$(PKG_BUILD_DIR)/out/openwrt/control/preinst)
 endef
 
 define Package/nfqws2-keenetic/postinst
-$(file <$(PKG_BUILD_DIR)/out/openwrt/control/postinst)
+$(subst PACKAGE_FORMAT=entware,PACKAGE_FORMAT=$(if $(CONFIG_USE_APK),apk,ipk),$(file <$(PKG_BUILD_DIR)/out/openwrt/control/postinst))
 endef
 
 define Package/nfqws2-keenetic/postrm

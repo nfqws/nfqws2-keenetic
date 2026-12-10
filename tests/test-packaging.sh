@@ -55,17 +55,19 @@ for dir in out/all/data/opt out/openwrt/data; do
         cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
     done
 done
-# Exercise the actual SDK install recipe without downloading the SDK.
-sed -n '/^define Package\/nfqws2-keenetic\/install$/,/^endef$/p' \
+# Exercise the SDK recipes on the same build directory used for both formats.
+sed -En '/^define Package\/nfqws2-keenetic\/(install|postinst)$/,/^endef$/p' \
     "$repo/openwrt/nfqws2-keenetic/Makefile" > sdk-install.mk
 cat >> sdk-install.mk <<'EOF'
 SHELL := /bin/bash
 INSTALL_DIR := install -d -m0755
 CP := cp -fpR
 PKG_BUILD_DIR := .
-.PHONY: install
+.PHONY: install postinst
 install:
 	$(call Package/nfqws2-keenetic/install,out/sdk-data)
+postinst:
+	@$(file >$(OUTPUT),$(Package/nfqws2-keenetic/postinst)):
 EOF
 make -f sdk-install.mk install >>build.log 2>&1 || { cat build.log; exit 1; }
 tar -C out/sdk-data -czf out/openwrt-data.tar.gz .
@@ -74,9 +76,47 @@ if [[ "$tmp_mode" != drwxrwxrwt ]]; then
     echo "OpenWrt package /tmp must have mode 1777, got: $tmp_mode" >&2
     exit 1
 fi
+make -f sdk-install.mk postinst CONFIG_USE_APK=y OUTPUT=apk.sh
+make -f sdk-install.mk postinst CONFIG_USE_APK= OUTPUT=ipk.sh
+cp out/all/control/postinst entware.sh
+
+export root="$work/router"
+mkdir -p "$root"/{etc/init.d,usr/bin,tmp}
+echo 'arch x86_64' > "$root/etc/opkg.conf"
+cat > "$root/etc/init.d/nfqws2-keenetic" <<'EOF'
+#!/bin/sh
+echo "${0##*/} $1 $(cat "$root/usr/bin/nfqws2")" >> "$root/calls"
+case "$1" in
+    enabled) exit "${enabled_rc:-0}" ;;
+    start) exit "${start_rc:-0}" ;;
+esac
+EOF
+chmod +x "$root/etc/init.d/nfqws2-keenetic"
+ln -s nfqws2-keenetic "$root/etc/init.d/S51nfqws2"
+
+check_postinst() {
+    local format=$1 expected=$2 rc=0
+    sed -E "s#/opt/#/#g; s#\"/((etc|tmp|usr)/)#\"$root/\1#g" "$format.sh" > run.sh
+    mkdir -p "$root/tmp/nfqws2_binary"
+    touch "$root/tmp/nfqws2_binary/nfqws2-x86"
+    echo new > "$root/tmp/nfqws2_binary/nfqws2-x86_64"
+    echo old > "$root/usr/bin/nfqws2"
+    echo upgrade > "$root/tmp/nfqws2_install_type"
+    : > "$root/calls"
+    IPKG_INSTROOT= PKG_ROOT=/ sh run.sh || rc=$?
+    [[ $rc == "${start_rc:-0}" && $(cat "$root/usr/bin/nfqws2") == new ]]
+    diff -u <(printf '%s' "$expected") "$root/calls"
+}
+
+check_postinst entware $'S51nfqws2 stop old\nS51nfqws2 start new\n'
+check_postinst ipk ''
+PKG_UPGRADE=0 enabled_rc=1 check_postinst apk $'nfqws2-keenetic stop old\nnfqws2-keenetic start new\n'
+PKG_UPGRADE=1 enabled_rc=1 check_postinst apk $'nfqws2-keenetic stop old\nnfqws2-keenetic enabled new\n'
+PKG_UPGRADE=1 start_rc=7 check_postinst apk $'nfqws2-keenetic stop old\nnfqws2-keenetic enabled new\nnfqws2-keenetic start new\n'
+
 printf 'corrupt archive\n' > out/nfqws2/nfqws2-arm64.tar.gz
 if make _prepare_bins >corrupt.log 2>&1; then
     echo 'Corrupt artifacts must fail' >&2
     exit 1
 fi
-echo 'PASS: package version, all architectures, executable modes, /tmp permissions, Lua, missing/corrupt artifacts'
+echo 'PASS: package version, all architectures, executable modes, /tmp permissions, Lua, service lifecycle, missing/corrupt artifacts'
