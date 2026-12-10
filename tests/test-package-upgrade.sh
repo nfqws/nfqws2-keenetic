@@ -188,34 +188,21 @@ reset_config
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test ! -s "$TEST_ROOT/stops"
 
-# Interface detection on a fresh install. `route` prints one line per default route,
-# so a router with a backup WAN gives two: they must collapse to the space separated
-# form nfqws2.conf documents, because a newline inside the sed replacement kills sed,
-# the status is ignored, and the conf keeps the packaged interface while postinst
-# prints the detected one and exits 0. No default route at all must leave the conf
-# alone: every NFQUEUE rule lives inside `for IFACE in $ISP_INTERFACE`, so an empty
-# ISP_INTERFACE means chains with no queueing rules, "Started NFQWS2 service", and no
-# inspection at all.
-#
-# Stubbed as shell functions: busybox ash has a `route` applet, and a builtin beats
-# PATH, so a stub in a directory is invisible under busybox ash. `ip` answers per
-# requested device, because a router can be IPv4-only on the first WAN.
+mkdir -p "$TEST_ROOT/usr/bin" "$TEST_ROOT/tmp/nfqws2_binary"
 sed 's#/opt/#/#g' "$repo/common/ipk/postinst" |
   sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
-      -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" > "$work/postinst"
+      -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
+      -e "s#\"/usr/#\"$TEST_ROOT/usr/#g" > "$work/postinst"
+
+# Shell functions override the built-in BusyBox applets during the test.
 cat > "$work/run" <<'EOF'
 #!/bin/sh
-route() { printf "$ROUTE_OUT"; }
+route() { printf '%b' "$ROUTE_OUT"; }
 ip() {
-  # -f inet6 addr show dev <iface>: a global address only on the GLOBAL_WAN interface,
-  # link-local everywhere else. An empty GLOBAL_WAN means "nowhere".
-  # The device is the argument after `dev`. `${*##*dev }` is not an option: bash
-  # applies the pattern to each positional parameter, dash to the joined string, so
-  # the stub answers for the wrong device under one of them.
   dev=
   prev=
   for arg in "$@"; do
-    if [ "$prev" = dev ]; then dev=$arg; fi
+    [ "$prev" = dev ] && dev=$arg
     prev=$arg
   done
   if [ -n "${GLOBAL_WAN:-}" ] && [ "$dev" = "$GLOBAL_WAN" ]; then
@@ -224,8 +211,10 @@ ip() {
     printf 'inet6 fe80::1/64 scope link\n'
   fi
 }
+uname() { printf 'i686\n'; }
 . "$1"
 EOF
+
 fixture_conf() {
   # $1 = the ISP_INTERFACE value to start with. `${1-eth3}` and not `${1:-eth3}`, so an
   # explicit empty string survives and a case can test it.
@@ -308,6 +297,17 @@ for interp in $INTERPS; do
   # report, not only the value it started with.
   check_postinst "$interp" 'default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\n' '' eth3 \
     'IPV6_ENABLED=0' 'no global IPv6 must keep IPv6 off' 'Detected IPv6: 0'
+  check_postinst "$interp" 'default via 192.0.2.1 dev eth3\n' eth3 eth3 \
+    'IPV6_ENABLED=1' 'a global IPv6 on a single WAN must enable IPv6'
+
+  rm -f "$TEST_ROOT/usr/bin/nfqws2"
+  mkdir -p "$TEST_ROOT/tmp/nfqws2_binary"
+  printf 'x86 binary\n' > "$TEST_ROOT/tmp/nfqws2_binary/nfqws2-x86"
+  IPKG_INSTROOT= PKG_ROOT= ROUTE_OUT= GLOBAL_WAN= "$interp" "$work/run" "$work/postinst" >/dev/null
+  test -f "$TEST_ROOT/usr/bin/nfqws2" || {
+    echo "$interp: uname -m=i686 must install the x86 binary as /usr/bin/nfqws2" >&2
+    exit 1
+  }
 done
 
 # postinst half of the PKG_ROOT=/ control: opkg exports it on a live install, so detection
