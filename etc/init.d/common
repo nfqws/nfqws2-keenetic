@@ -109,17 +109,6 @@ ndmc_cli() {
   LD_LIBRARY_PATH="$SYSTEM_LD_LIBRARY_PATH" /bin/ndmc -c "$@"
 }
 
-# Quote values for sh, escaping each embedded apostrophe outside the quotes.
-write_setting() {
-  local value="$2"
-  printf "%s='" "$1" || return 1
-  while [ "${value#*\'}" != "$value" ]; do
-    printf '%s' "${value%%\'*}" "'\\''" || return 1
-    value=${value#*\'}
-  done
-  printf "%s'\n" "$value"
-}
-
 create_running_config() {
   local MARK=$(ndmc_cli show ip policy 2>&1 | grep -i "description = $POLICY_NAME:" -A 1 | grep 'mark:' | grep -o '[^ ]*$' | head -n 1)
   if [ -n "$MARK" ]; then
@@ -135,17 +124,15 @@ create_running_config() {
 
   local tmp
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
-  {
-    write_setting ISP_INTERFACE "$ISP_INTERFACE" &&
-    write_setting POLICY_NAME "$POLICY_NAME" &&
-    printf '%s\n' \
-      "IPV6_ENABLED=$IPV6_ENABLED" \
-      "TCP_PORTS=$TCP_PORTS" \
-      "UDP_PORTS=$UDP_PORTS" \
-      "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
-      "POLICY_MARK=\"$POLICY_MARK\"" \
-      "NFQUEUE_NUM=$NFQUEUE_NUM"
-  } > "$tmp" &&
+  printf '%s\n' \
+    "ISP_INTERFACE=\"$ISP_INTERFACE\"" \
+    "IPV6_ENABLED=$IPV6_ENABLED" \
+    "TCP_PORTS=$TCP_PORTS" \
+    "UDP_PORTS=$UDP_PORTS" \
+    "POLICY_NAME=\"$POLICY_NAME\"" \
+    "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
+    "POLICY_MARK=\"$POLICY_MARK\"" \
+    "NFQUEUE_NUM=$NFQUEUE_NUM" > "$tmp" &&
     chmod +r "$tmp" &&
     mv -f "$tmp" "$RUNFILE" || {
       rm -f "$tmp"

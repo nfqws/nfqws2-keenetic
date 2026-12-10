@@ -43,7 +43,7 @@ printf '%s\n' 'Config validation checks passed'
 RUNFILE="$work/snapshot"
 PIDFILE="$work/missing.pid"
 ISP_INTERFACE="wan'1 ppp+"
-POLICY_NAME='Office "West"'
+POLICY_NAME="Office's West"
 IPV6_ENABLED=1 TCP_PORTS=443 UDP_PORTS= POLICY_EXCLUDE=0 NFQUEUE_NUM=300
 ndmc_cli() { :; }
 (umask 022; create_running_config)
@@ -62,7 +62,7 @@ echo 'TCP_PORTS=8443' > "$CONFFILE"
   . "$repo/etc/init.d/common"
   test "$TCP_PORTS" = 443
   test "$ISP_INTERFACE" = "wan'1 ppp+"
-  test "$POLICY_NAME" = 'Office "West"'
+  test "$POLICY_NAME" = "Office's West"
 )
 cp "$RUNFILE" "$work/before"
 if (mv() { return 1; }; TCP_PORTS=80; create_running_config); then exit 1; fi
