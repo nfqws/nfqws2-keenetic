@@ -9,6 +9,11 @@ PID=$(cat "$PIDFILE" 2>/dev/null)
 case "$PID" in
   ''|*[!0-9]*) exit 0 ;;
 esac
+# is_running also rejects a non-positive pid: `kill -0 0` targets every process in
+# the current group and succeeds, so a zero pidfile would pass the check below.
+if [ "$PID" -le 0 ]; then
+  exit 0
+fi
 kill -0 "$PID" 2>/dev/null || exit 0
 if [ "$table" != "mangle" ] && [ "$table" != "nat" ]; then
   exit 0
