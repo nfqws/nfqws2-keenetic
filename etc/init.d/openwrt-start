@@ -8,4 +8,5 @@ STOP=19
 
 NFQWS_BIN="/usr/bin/nfqws2"
 CONFFILE="/etc/nfqws2/nfqws2.conf"
+RUNFILE="/var/run/nfqws2.conf.run"
 PIDFILE="/var/run/nfqws2.pid"
