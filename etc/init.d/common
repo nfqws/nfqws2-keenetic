@@ -10,9 +10,6 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
-if [ -f "$CONFFILE.run" ]; then
-  . "$CONFFILE.run"
-fi
 
 is_running() {
   if [ ! -f "$PIDFILE" ]; then
@@ -49,6 +46,16 @@ is_running() {
   # 0 = true, 1 = false
   return 0
 }
+
+# A stopped daemon's snapshot must not override a fresh start.
+if [ -f "${RUNFILE:-}" ]; then
+  case "${action:-}" in
+    start|boot|reload|trace)
+      if is_running; then . "$RUNFILE"; fi
+      ;;
+    *) . "$RUNFILE" ;;
+  esac
+fi
 
 status_service() {
   if is_running; then
@@ -102,6 +109,17 @@ ndmc_cli() {
   LD_LIBRARY_PATH="$SYSTEM_LD_LIBRARY_PATH" /bin/ndmc -c "$@"
 }
 
+# Quote values for sh, escaping each embedded apostrophe outside the quotes.
+write_setting() {
+  local value="$2"
+  printf "%s='" "$1" || return 1
+  while [ "${value#*\'}" != "$value" ]; do
+    printf '%s' "${value%%\'*}" "'\\''" || return 1
+    value=${value#*\'}
+  done
+  printf "%s'\n" "$value"
+}
+
 create_running_config() {
   local MARK=$(ndmc_cli show ip policy 2>&1 | grep -i "description = $POLICY_NAME:" -A 1 | grep 'mark:' | grep -o '[^ ]*$' | head -n 1)
   if [ -n "$MARK" ]; then
@@ -115,18 +133,32 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  echo "ISP_INTERFACE=\"$ISP_INTERFACE\"" > "$CONFFILE.run"
-  echo "IPV6_ENABLED=$IPV6_ENABLED" >> "$CONFFILE.run"
-  echo "TCP_PORTS=$TCP_PORTS" >> "$CONFFILE.run"
-  echo "UDP_PORTS=$UDP_PORTS" >> "$CONFFILE.run"
-  echo "POLICY_NAME=\"$POLICY_NAME\"" >> "$CONFFILE.run"
-  echo "POLICY_EXCLUDE=$POLICY_EXCLUDE" >> "$CONFFILE.run"
-  echo "POLICY_MARK=\"$POLICY_MARK\"" >> "$CONFFILE.run"
-  echo "NFQUEUE_NUM=$NFQUEUE_NUM" >> "$CONFFILE.run"
+  local tmp
+  tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
+  {
+    write_setting ISP_INTERFACE "$ISP_INTERFACE" &&
+    write_setting POLICY_NAME "$POLICY_NAME" &&
+    printf '%s\n' \
+      "IPV6_ENABLED=$IPV6_ENABLED" \
+      "TCP_PORTS=$TCP_PORTS" \
+      "UDP_PORTS=$UDP_PORTS" \
+      "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
+      "POLICY_MARK=\"$POLICY_MARK\"" \
+      "NFQUEUE_NUM=$NFQUEUE_NUM"
+  } > "$tmp" &&
+    chmod +r "$tmp" &&
+    mv -f "$tmp" "$RUNFILE" || {
+      rm -f "$tmp"
+      return 1
+    }
+
+  if [ -f "$CONFFILE.run" ]; then
+    rm -f "$CONFFILE.run" || :
+  fi
 }
 
 remove_running_config() {
-  rm -f "$CONFFILE.run"
+  rm -f "$RUNFILE"
   . "$CONFFILE"
 }
 
