@@ -14,5 +14,3 @@ clean:
 	rm -rf out/aarch64
 	rm -rf out/all
 	rm -rf out/openwrt
-	rm -rf out/zapret
-	rm -rf out/zapret.tar.gz

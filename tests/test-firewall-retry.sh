@@ -47,8 +47,12 @@ for cmd in iptables ip6tables; do
 done
 
 printf '%s\n' "$$" > "$work/pid"
+# The hook checks argv0 like is_running does, so the fixture has to be a process
+# the hook recognises. Read our own argv0 the same way the hook reads the target.
+SELF_ARGV0=$(tr '\0' '\n' < "/proc/$$/cmdline" | head -n 1)
 sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
     -e 's|/opt/etc/init.d/S51nfqws2|fake_apply|' \
+    -e "s|NFQWS_BIN=\"/opt/usr/bin/nfqws2\"|NFQWS_BIN=\"$SELF_ARGV0\"|" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 fake_apply() {
   printf '%s\n' "$*" >> "$work/attempts"
@@ -74,9 +78,23 @@ for failures in 0 2 5; do
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
 done
 : > "$work/attempts"
-(set +e; table=filter; type=iptables; . "$work/hook")
-test ! -s "$work/attempts"
+run_skipped_hook() (
+  set +e
+  table=$1 type=iptables
+  cat() { echo "$*" >> "$work/pid-reads"; command cat "$@"; }
+  . "$work/hook"
+)
+run_skipped_hook filter
 rm "$work/pid"
-(set +e; table=mangle; type=iptables; . "$work/hook")
+run_skipped_hook mangle
+test ! -s "$work/pid-reads"
 test ! -s "$work/attempts"
-echo 'Firewall error propagation and retry checks passed'
+# A live PID that is not nfqws2 (the kernel recycled it after the daemon died)
+# must not make the hook install rules. kill -0 alone cannot tell the difference.
+printf '%s\n' "$$" > "$work/pid"
+sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
+    -e 's|/opt/etc/init.d/S51nfqws2|fake_apply|' \
+    "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook-foreign"
+: > "$work/attempts"
+(set +e; table=mangle; type=iptables; . "$work/hook-foreign")
+test ! -s "$work/attempts" && echo 'Firewall error propagation and retry checks passed'
