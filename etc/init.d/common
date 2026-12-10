@@ -135,11 +135,6 @@ EOF
       rm -f "$tmp"
       return 1
     }
-
-  # Older versions kept the snapshot next to the main config.
-  if [ -f "$CONFFILE.run" ]; then
-    rm -f "$CONFFILE.run" || :
-  fi
 }
 
 remove_running_config() {
