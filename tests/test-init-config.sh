@@ -56,14 +56,17 @@ ISP_INTERFACE=wan2 POLICY_NAME=updated
 test "$TCP_PORTS" = 8443
 _firewall_start() { printf '%s\n' "$TCP_PORTS|$ISP_INTERFACE|$POLICY_NAME"; }
 test "$(firewall_iptables)" = "$expected_fields"
-_firewall_stop() { printf '%s\n' "$1 $TCP_PORTS"; }
-IPV6_ENABLED=0
-test "$(firewall_stop)" = 'iptables 443
-ip6tables 443'
 test "$TCP_PORTS" = 8443
 cp "$RUNFILE" "$work/before"
 if (mv() { return 1; }; TCP_PORTS=80; create_running_config); then exit 1; fi
 cmp "$work/before" "$RUNFILE"
+# Teardown must still remove both sets of chains if the snapshot is truncated.
+printf 'ISP_INTERFACE="wan0\n' > "$RUNFILE"
+_firewall_stop() { echo "$1"; }
+firewall_stop > "$work/stop" 2> "$work/error"
+test ! -s "$work/error"
+test "$(cat "$work/stop")" = 'iptables
+ip6tables'
 remove_running_config
 test ! -e "$RUNFILE"
 test "$TCP_PORTS" = 8443

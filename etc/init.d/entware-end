@@ -70,5 +70,6 @@ case "$1" in
     kernel_modules
     ;;
   *)
-    echo "Usage: $0 {start|stop|restart|status}"
+    echo "Usage: $0 {start|stop|restart|status}" >&2
+    exit 1
 esac

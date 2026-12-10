@@ -19,6 +19,11 @@ UDP_PORTS=443
 # Minimal stateful iptables replacement. Only jumps between built-in chains
 # are tracked, which is enough to exercise the add/remove logic.
 mock_firewall() {
+  # $1 is the firewall command, and it takes part in the key: with shared keys a
+  # v4 teardown deletes the state a v6 start created, and a missing v6 teardown
+  # becomes invisible.
+  cmd=$1
+  shift
   printf '%s\n' "$*" >> "$work/commands"
 
   action=$4
@@ -39,7 +44,7 @@ mock_firewall() {
   [ "$6" = "-j" ] && target=$7
   [ -n "$target" ] || return 0
 
-  key="$table:$chain:$target"
+  key="$cmd:$table:$chain:$target"
   case "$action" in
     -C)
       test -f "$work/state/$key"
@@ -52,8 +57,8 @@ mock_firewall() {
       ;;
   esac
 }
-iptables() { mock_firewall "$@"; }
-ip6tables() { mock_firewall "$@"; }
+iptables() { mock_firewall iptables "$@"; }
+ip6tables() { mock_firewall ip6tables "$@"; }
 
 reset_commands() {
   : > "$work/commands"
@@ -77,16 +82,44 @@ fi
 
 # Stop removes jumps from current and legacy chains.
 reset_commands
-for chain in mangle:PREROUTING:$IPT_GROUP_PRE mangle:INPUT:$IPT_GROUP_PRE \
-             mangle:FORWARD:$IPT_GROUP_PRE mangle:POSTROUTING:$IPT_GROUP_POST \
-             nat:POSTROUTING:$IPT_GROUP_NAT; do
+for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+             iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
+             iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   : > "$work/state/$chain"
 done
 _firewall_stop iptables
-for chain in mangle:PREROUTING:$IPT_GROUP_PRE mangle:INPUT:$IPT_GROUP_PRE \
-             mangle:FORWARD:$IPT_GROUP_PRE mangle:POSTROUTING:$IPT_GROUP_POST \
-             nat:POSTROUTING:$IPT_GROUP_NAT; do
+for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+             iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
+             iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   test ! -f "$work/state/$chain" || fail "jump $chain was not removed"
 done
+
+# A crashed IPv6-enabled run left jumps behind. The next Entware start writes
+# an IPv6-disabled snapshot before the daemon fails. Stop must still remove the jumps.
+reset_commands
+RUNFILE="$work/snapshot"
+PIDFILE="$work/pid"
+NFQWS_BIN=false
+LOG_LEVEL=0
+entware_action() (
+  set +eu
+  . "$repo/etc/init.d/common"
+  ndmc_cli() { :; }
+  kernel_modules() { :; }
+  . "$repo/etc/init.d/entware-end"
+)
+echo 'IPV6_ENABLED=1' > "$RUNFILE"
+entware_action firewall_ip6tables || fail 'failed to install the previous IPv6 rules'
+jump="$work/state/ip6tables:mangle:INPUT:$IPT_GROUP_PRE"
+test -f "$jump" || fail 'missing IPv6 INPUT jump before start'
+
+echo 'IPV6_ENABLED=0' > "$CONFFILE"
+if entware_action start > "$work/start.log" 2>&1; then fail 'daemon failure must fail start'; fi
+grep -q 'daemon exited with an error' "$work/start.log" || fail 'start did not reach the daemon'
+grep -qx 'IPV6_ENABLED=0' "$RUNFILE" || fail 'failed start did not replace the snapshot'
+test -f "$jump" || fail 'expected the previous IPv6 jump to survive the failed start'
+
+entware_action stop >/dev/null 2>&1 || :  # No daemon is running.
+test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived stop after a failed start'
 
 printf '%s\n' 'Firewall reply chain checks passed'

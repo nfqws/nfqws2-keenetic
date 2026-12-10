@@ -427,12 +427,8 @@ firewall_ip6tables() (
 )
 
 firewall_stop() (
-  load_running_config
   _firewall_stop iptables
-
-  if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne "0" ]; then
-    _firewall_stop ip6tables
-  fi
+  _firewall_stop ip6tables
 )
 
 system_config() {
