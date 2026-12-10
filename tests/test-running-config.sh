@@ -34,11 +34,31 @@ for cmd in iptables ip6tables sysctl lsmod insmod; do
   chmod +x "$work/bin/$cmd"
 done
 
-# The fake daemon is a plain `sleep`: is_running compares /proc/<pid>/cmdline argv0
-# against NFQWS_BIN, so NFQWS_BIN below is set to the sleep binary, and a shell
-# script cannot play the part - exec'ing one puts the *interpreter* in cmdline, and
-# on Keenetic /bin/sh is a wrapper that rewrites it again.
-SLEEPPROG=$(command -v sleep)
+# The fake daemon is a plain `sleep`, and NFQWS_BIN below is set to that binary:
+# is_running compares /proc/<pid>/cmdline argv0 against NFQWS_BIN, so the stand-in has
+# to report its own path there. A shebang script reports the interpreter, busybox
+# applets report "busybox", Keenetic /bin/sh is a wrapper that rewrites it again, and
+# the path itself differs per target (Entware keeps sleep in /opt/bin, the router has
+# no /bin/sleep at all) - so probe by observation.
+find_argv0_binary() {
+  for cand in "$@"; do
+    [ -x "$cand" ] || continue
+    "$cand" 5 >/dev/null 2>&1 &
+    probe=$!
+    argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/$probe/cmdline" | head -n 1)
+    kill "$probe" 2>/dev/null || :
+    if [ "$argv0" = "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+SLEEPPROG=$(find_argv0_binary /usr/bin/sleep /bin/sleep /opt/bin/sleep /sbin/sleep) || {
+  echo 'no sleep binary reports its own argv0: cannot run the daemon cases' >&2
+  exit 1
+}
+
 start_fake_daemon() {
   # The fds must not stay attached: the fake daemon outlives the case, and an
   # inherited pipe keeps anyone reading the test output waiting for `sleep 60`.
