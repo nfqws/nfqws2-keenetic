@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 unset IPKG_INSTROOT PKG_ROOT PKG_UPGRADE STOP_STATUS
 export TEST_ROOT="$work/root"
-mkdir -p "$TEST_ROOT/etc/init.d" "$TEST_ROOT/etc/nfqws2" "$TEST_ROOT/tmp"
+mkdir -p "$TEST_ROOT/etc/init.d" "$TEST_ROOT/etc/nfqws2"
 
 # Apply the same OpenWrt path conversion as packages.mk, then sandbox all paths.
 # Replace /tmp first so it cannot rewrite the temporary prefix added for /etc.
@@ -37,13 +37,16 @@ reset_config() {
 
 # APK supplies a version as the preinst argument. Opkg uses PKG_ROOT=/ on device.
 reset_config
-PKG_UPGRADE=1 PKG_ROOT=/ sh "$work/preinst" 1.4.0 >/dev/null
+(umask 077; PKG_UPGRADE=1 PKG_ROOT=/ sh "$work/preinst" 1.4.0 >/dev/null)
+find "$TEST_ROOT/tmp" -prune -perm 1777 | grep -q . || { echo 'preinst must create tmp with mode 1777' >&2; exit 1; }
 test "$(cat "$TEST_ROOT/stops")" = stop
 test -f "$config-old"
 test "$(cat "$marker")" = install
 
 reset_config 1
+chmod 0750 "$TEST_ROOT/tmp"
 PKG_UPGRADE=1 sh "$work/preinst" 1.4.0 >/dev/null
+find "$TEST_ROOT/tmp" -prune -perm 0750 | grep -q . || { echo 'preinst changed existing tmp permissions' >&2; exit 1; }
 test "$(cat "$TEST_ROOT/stops")" = stop
 test ! -e "$config-old"
 test "$(cat "$marker")" = upgrade
