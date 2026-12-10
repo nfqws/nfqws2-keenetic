@@ -8,9 +8,9 @@ unset IPKG_INSTROOT PKG_ROOT PKG_UPGRADE STOP_STATUS
 export TEST_ROOT="$work/root"
 mkdir -p "$TEST_ROOT/etc/init.d" "$TEST_ROOT/etc/nfqws2"
 
-# Apply the same OpenWrt path conversion as packages.mk, then sandbox all paths.
+# Exercise the APK preinst against a temporary root.
 # Replace /tmp first so it cannot rewrite the temporary prefix added for /etc.
-sed 's#/opt/#/#g' "$repo/common/ipk/preinst" |
+sed -e 's#/opt/#/#g' -e 's/^PACKAGE_FORMAT=entware$/PACKAGE_FORMAT=apk/' "$repo/common/ipk/preinst" |
   sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
       -e "s#\"/tmp\"#\"$TEST_ROOT/tmp\"#g" \
       -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
