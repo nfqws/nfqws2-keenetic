@@ -32,7 +32,7 @@ if [ "${PKG_UPGRADE:-0}" = "1" ] && [ "$NEED_MIGRATION_CONF" -eq 0 ]; then
   NFQWS_INSTALL_TYPE=upgrade
 fi
 
-mkdir -p "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
+mkdir -p -m 1777 "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
 echo "$NFQWS_INSTALL_TYPE" > "/opt/tmp/nfqws2_install_type" ||
   { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
 
