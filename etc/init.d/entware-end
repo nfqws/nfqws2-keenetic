@@ -5,9 +5,6 @@ start() {
   fi
 
   validate_config || return 1
-  # Before the daemon, not after: firewall_iptables reads the snapshot, so a snapshot
-  # that could not be replaced keeps the rules on the queue of the previous run while
-  # the daemon starts on the conf's. Read-only Entware volume, full storage.
   if ! create_running_config; then
     echo 'Cannot write the running config snapshot, service not started' >&2
     return 1
@@ -76,8 +73,6 @@ case "$1" in
     kernel_modules
     ;;
   *)
-    echo "Usage: $0 {start|stop|restart|status}"
-    # Non-zero: the ndm hook calls firewall_"$type", and an empty or unexpected
-    # $type must not be reported as success.
+    echo "Usage: $0 {start|stop|restart|status}" >&2
     exit 1
 esac

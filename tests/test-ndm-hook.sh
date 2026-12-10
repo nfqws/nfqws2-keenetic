@@ -75,11 +75,21 @@ sed -e "s#^PIDFILE=.*#PIDFILE=\"$TEST_ROOT/nfqws2.pid\"#" \
     -e "s#/opt/etc/init.d/S51nfqws2#\"$TEST_ROOT/S51nfqws2\"#" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 
+# Run the hook with the same shell as this test, including BusyBox.
+SHELL_CMD=$(
+  argv0=$(tr '\0' '\n' < "/proc/$$/cmdline" 2>/dev/null | head -n 1)
+  case "${argv0##*/}" in
+    busybox) printf '%s sh\n' "$argv0" ;;
+    sh | ash | dash | bash) printf '%s\n' "$argv0" ;;
+    *) printf 'sh\n' ;;
+  esac
+)
+
 run_hook() {
   # $1 = table, $2 = type
   : > "$TEST_ROOT/calls"
   set +e
-  table="$1" type="$2" sh "$work/hook"
+  table="$1" type="$2" $SHELL_CMD "$work/hook"
   echo $? > "$work/rc"
   set -e
 }

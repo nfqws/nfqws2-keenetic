@@ -10,10 +10,12 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
-# Only the conf here, never the $CONFFILE.run snapshot: see load_running_config.
-# Deciding by $1 at source time is Entware only - on OpenWrt /etc/rc.common keeps
-# the action in its own variable and shifts it away before sourcing this file, so
-# every subcommand, start included, would take the repair branch.
+
+load_running_config() {
+  if [ -f "${RUNFILE:-}" ]; then
+    . "$RUNFILE"
+  fi
+}
 
 is_running() {
   if [ ! -f "$PIDFILE" ]; then
@@ -103,23 +105,8 @@ ndmc_cli() {
   LD_LIBRARY_PATH="$SYSTEM_LD_LIBRARY_PATH" /bin/ndmc -c "$@"
 }
 
-load_running_config() {
-  # $CONFFILE.run snapshots the config the daemon was actually started with
-  # (POLICY_MARK comes from live ndm state, not from the conf). The rule repair
-  # paths call this: rules rebuilt after an ndm rewrite must match the running
-  # daemon, not a conf the user edited in between, and an edited NFQUEUE_NUM
-  # here would queue packets to a number nobody listens on.
-  #
-  # The start paths must not, and source time is the wrong place to choose: a
-  # snapshot left behind by a crashed daemon would override the user's edits for
-  # the whole run, and create_running_config would then write those stale values
-  # straight back, so the edited conf is ignored forever. Deleting it at source
-  # time is worse: the delete runs before the is_running check, so a second
-  # `start` on a live daemon reported `already running` and dropped the snapshot
-  # the live daemon still depends on.
-  if [ -f "$CONFFILE.run" ]; then
-    . "$CONFFILE.run"
-  fi
+quote_config_string() {
+  printf '%s\n' "$1" | sed -e 's/[\\"$`]/\\&/g' -e '1s/^/"/' -e '$s/$/"/'
 }
 
 create_running_config() {
@@ -135,30 +122,29 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  # The whole snapshot is written to a temporary file in the same directory and renamed
-  # at the end: the ndm hook sources the snapshot at any moment, so it must never see a
-  # half written one, and a rename cannot leave one. The status is the caller's
-  # business, see the callers in entware-end and openwrt-end. An `A && B || C` tail
-  # would report C's status, so the failure path is spelled out.
-  {
-    echo "ISP_INTERFACE=\"$ISP_INTERFACE\""
-    echo "IPV6_ENABLED=$IPV6_ENABLED"
-    echo "TCP_PORTS=$TCP_PORTS"
-    echo "UDP_PORTS=$UDP_PORTS"
-    echo "POLICY_NAME=\"$POLICY_NAME\""
-    echo "POLICY_EXCLUDE=$POLICY_EXCLUDE"
-    echo "POLICY_MARK=\"$POLICY_MARK\""
-    echo "NFQUEUE_NUM=$NFQUEUE_NUM"
-  } > "$CONFFILE.run.tmp"
-  if mv -f "$CONFFILE.run.tmp" "$CONFFILE.run"; then
-    return 0
-  fi
-  rm -f "$CONFFILE.run.tmp"
-  return 1
+  local tmp quoted_interface quoted_policy
+  quoted_interface=$(quote_config_string "$ISP_INTERFACE") || return 1
+  quoted_policy=$(quote_config_string "$POLICY_NAME") || return 1
+  tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
+  cat > "$tmp" <<EOF &&
+ISP_INTERFACE=$quoted_interface
+IPV6_ENABLED=$IPV6_ENABLED
+TCP_PORTS=$TCP_PORTS
+UDP_PORTS=$UDP_PORTS
+POLICY_NAME=$quoted_policy
+POLICY_EXCLUDE=$POLICY_EXCLUDE
+POLICY_MARK="$POLICY_MARK"
+NFQUEUE_NUM=$NFQUEUE_NUM
+EOF
+    chmod +r "$tmp" &&
+    mv -f "$tmp" "$RUNFILE" || {
+      rm -f "$tmp"
+      return 1
+    }
 }
 
 remove_running_config() {
-  rm -f "$CONFFILE.run"
+  rm -f "$RUNFILE"
   . "$CONFFILE"
 }
 
@@ -425,42 +411,27 @@ _firewall_stop() {
   fi
 }
 
-firewall_iptables() {
+firewall_iptables() (
   load_running_config
   _firewall_start iptables
-}
+)
 
-firewall_ip6tables() {
+firewall_ip6tables() (
   load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
-    # Nothing to install, and the chains of a previous run with IPv6 on have to go: a
-    # crash leaves both the snapshot and the rules behind, and a direct `start` without
-    # `stop` is the usual recovery, so nfqws_pre would stay hooked into INPUT/FORWARD
-    # queueing IPv6 to a queue nobody listens on. _firewall_stop swallows every error,
-    # so removing chains that were never installed costs nothing.
     _firewall_stop ip6tables
     return
   fi
 
   _firewall_start ip6tables
-}
+)
 
-firewall_stop() {
-  # No load_running_config here, unlike the two installers: _firewall_stop deletes the
-  # chains by fixed name and reads no field of the snapshot, and sourcing it here leaks
-  # the crashed run's values into the shell that Entware's `restart` uses for the
-  # `start` that follows. The daemon then came up on the snapshot's NFQUEUE_NUM, and
-  # create_running_config wrote that stale value back, so an edited conf was ignored
-  # forever after one crash.
+firewall_stop() (
+  load_running_config
   _firewall_stop iptables
-
-  # No IPV6_ENABLED guard here, unlike firewall_ip6tables: the flag can change
-  # between the two calls, and skipping the teardown leaves nfqws_post/nfqws_pre
-  # hooked into INPUT/FORWARD forever, queueing IPv6 to a daemon that is gone.
-  # _firewall_stop swallows every error, so removing rules that were never
-  # installed costs nothing.
+  # A previous run may have left IPv6 chains even if its snapshot is gone.
   _firewall_stop ip6tables
-}
+)
 
 system_config() {
   sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null 2>&1

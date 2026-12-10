@@ -1,5 +1,5 @@
 #!/bin/sh
-# $CONFFILE.run is the snapshot of the config the daemon was started with
+# $RUNFILE is the snapshot of the config the daemon was started with
 # (POLICY_MARK comes from live ndm state, not from the conf). The start paths must
 # ignore it, the rule repair paths must read it, and nobody may delete it behind a
 # running daemon.
@@ -18,18 +18,18 @@ SLEEPPROG=
 trap 'kill "$LIVE" 2>/dev/null || :; rm -rf "$work"' EXIT
 CONF="$work/nfqws2.conf"
 CONFFILE="$CONF"
-SNAP="$work/nfqws2.conf.run"
+RUNFILE="$work/run/nfqws2.conf.run"
 PIDF="$work/nfqws2.pid"
 RULES="$work/rules"
 export RULES
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/run"
 export PATH="$work/bin:$PATH"
 
 # iptables / ip6tables record their arguments instead of running; everything else
 # the start path touches is neutralised the same way. `-C` must report "absent":
 # _firewall_stop deletes jumps in a `while -C` loop, and a stub that always succeeds
 # never leaves it.
-for cmd in iptables ip6tables sysctl lsmod insmod; do
+for cmd in iptables ip6tables; do
   printf '#!/bin/sh\necho "%s $*" >> "$RULES"\ncase " $* " in *" -C "*) exit 1 ;; esac\nexit 0\n' "$cmd" > "$work/bin/$cmd"
   chmod +x "$work/bin/$cmd"
 done
@@ -76,7 +76,7 @@ start_fake_daemon() {
 # `modprobe -a -q nfnetlink_queue ...` twice and scanned /lib/modules six times, which
 # as root on a router loads modules. The queue assertions do not need it. The override
 # has to be defined before the end fragment, whose `case $1` is what calls it.
-printf 'kernel_modules() { :; }\n' > "$work/noop"
+printf 'kernel_modules() { :; }\nsystem_config() { :; }\n' > "$work/noop"
 
 assemble() {
   # $1 = start fragment, $2 = end fragment, $3 = output
@@ -86,6 +86,7 @@ assemble() {
   cat "$repo/etc/init.d/$1" "$repo/etc/init.d/common" "$work/noop" "$repo/etc/init.d/$2" |
     sed -e "s#^PATH=.*#PATH=\"$work/bin:\"\$PATH#" \
         -e "s#^CONFFILE=.*#CONFFILE=\"$CONF\"#" \
+        -e "s#^RUNFILE=.*#RUNFILE=\"$RUNFILE\"#" \
         -e "s#^PIDFILE=.*#PIDFILE=\"$PIDF\"#" \
         -e "s#^NFQWS_BIN=.*#NFQWS_BIN=\"$SLEEPPROG\"#" > "$3"
 }
@@ -114,7 +115,7 @@ POLICY_MARK=fresh
 LOG_LEVEL=0
 EOF
 }
-snapshot() { printf 'NFQUEUE_NUM=%s\nPOLICY_MARK=%s\n' "$1" "$2" > "$SNAP"; }
+snapshot() { printf 'NFQUEUE_NUM=%s\nPOLICY_MARK=%s\n' "$1" "$2" > "$RUNFILE"; }
 rules() { cat "$RULES" 2>/dev/null | tr '\n' '|'; }
 
 # Sourcing the init script reads the conf only: a snapshot left behind by a crashed
@@ -129,7 +130,7 @@ test "$POLICY_MARK" = fresh || { echo 'sourcing must read the conf, not the snap
 # The rule repair paths opt in.
 load_running_config
 test "$POLICY_MARK" = stale || { echo 'load_running_config must read the snapshot' >&2; exit 1; }
-test -f "$SNAP" || { echo 'load_running_config must not delete the snapshot' >&2; exit 1; }
+test -f "$RUNFILE" || { echo 'load_running_config must not delete the snapshot' >&2; exit 1; }
 
 # OpenWrt `start`: start_service must build the daemon and the rules from the conf.
 # With the snapshot read at source time this got NFQUEUE_NUM from the snapshot, so
@@ -179,14 +180,14 @@ rc=0
 out=$(sh "$work/S51nfqws2" start 2>&1) || rc=$?
 test "$rc" -ne 0 || { echo 'start on a live daemon must fail' >&2; exit 1; }
 case "$out" in *'already running'*) ;; *) echo "expected 'already running', got: $out" >&2; exit 1 ;; esac
-test -f "$SNAP" || { echo 'a refused start must keep the snapshot' >&2; exit 1; }
-grep -q 'POLICY_MARK=stale' "$SNAP" || { echo 'a refused start must not rewrite the snapshot' >&2; exit 1; }
+test -f "$RUNFILE" || { echo 'a refused start must keep the snapshot' >&2; exit 1; }
+grep -q 'POLICY_MARK=stale' "$RUNFILE" || { echo 'a refused start must not rewrite the snapshot' >&2; exit 1; }
 test ! -s "$RULES" || { echo 'a refused start must not install rules' >&2; exit 1; }
 
 # Stopping the live daemon flushes the chains (from the snapshot) and removes it.
 : > "$RULES"
 sh "$work/S51nfqws2" stop >/dev/null 2>&1
-test ! -e "$SNAP" || { echo 'stop must remove the snapshot' >&2; exit 1; }
+test ! -e "$RUNFILE" || { echo 'stop must remove the snapshot' >&2; exit 1; }
 case "$(rules)" in
   *'-t mangle -F nfqws_post'*) ;;
   *) echo 'stop must flush the chains (got $(rules))' >&2; exit 1 ;;
@@ -204,23 +205,15 @@ snapshot 300 stale
 rm -f "$PIDF"
 : > "$RULES"
 sh "$work/S51nfqws2" restart >/dev/null 2>&1 || :
-grep -q '^NFQUEUE_NUM=301$' "$SNAP" || {
-  echo "restart with a dead daemon must use the conf queue (snapshot: $(tr '\n' ' ' < "$SNAP"))" >&2
+grep -q '^NFQUEUE_NUM=301$' "$RUNFILE" || {
+  echo "restart with a dead daemon must use the conf queue (snapshot: $(tr '\n' ' ' < "$RUNFILE"))" >&2
   exit 1
 }
 
-# A snapshot that cannot be written must stop the start: rules are built from the
-# snapshot, so a start past a failed write runs the daemon on the conf's queue and keeps
-# the rules on the queue of the snapshot it could not replace (read-only Entware volume,
-# full storage). Staged as a directory in the temp file's place with a regular file at
-# the snapshot's: the write fails and the rename cannot replace a file with a directory,
-# for the root user too (this suite runs as root on a router, so no permission bits),
-# and no mv stub is needed (busybox ash resolves mv to its own applet, ignoring PATH).
-# A dangling symlink temp path is NOT a usable stand-in: `mv -f symlink file` succeeds
-# and moves the link over the snapshot - a destroyed snapshot, not a failed write.
-mkdir -p "$work/ro/nfqws2.conf.run.tmp"
-printf 'NFQUEUE_NUM=300\nPOLICY_MARK=stale\n' > "$work/ro/nfqws2.conf.run"
-CONF="$work/ro/nfqws2.conf"
+# Make temporary-file creation fail before the rename, including when run as root.
+# Only the two script copies assembled below see this override.
+printf 'mktemp() { return 1; }\n' >> "$work/noop"
+snapshot 300 stale
 assemble entware-start entware-end "$work/S51-ro"
 base_conf 301
 : > "$RULES"
@@ -232,12 +225,12 @@ case "$out" in
   *) echo "start must say why it refused, got: $out" >&2; exit 1 ;;
 esac
 test ! -s "$RULES" || { echo 'a refused start must not install rules' >&2; exit 1; }
-grep -q 'POLICY_MARK=stale' "$work/ro/nfqws2.conf.run" || {
+grep -q 'POLICY_MARK=stale' "$RUNFILE" || {
   echo 'a failed snapshot write must not clobber the snapshot the daemon runs on' >&2
   exit 1
 }
 
-# The same guard on OpenWrt, assembled while CONF still points at the unwritable tree:
+# The same guard on OpenWrt:
 # procd must not be handed an instance whose rules cannot match it.
 assemble openwrt-start openwrt-end "$work/nfqws2-keenetic-ro"
 : > "$RULES"
@@ -252,9 +245,6 @@ esac
 case "$(rules)" in
   *'--qnum='*) echo 'OpenWrt start_service must not define an instance' >&2; exit 1 ;;
 esac
-CONF="$work/nfqws2.conf"
-assemble entware-start entware-end "$work/S51nfqws2"
-assemble openwrt-start openwrt-end "$work/nfqws2-keenetic"
 
 # An unexpected action must not be reported as success: the ndm hook calls
 # firewall_"$type", so an empty or renamed $type has to come back non-zero rather than
@@ -268,7 +258,7 @@ test "$rc" -ne 0 || { echo 'an unknown action must exit non-zero' >&2; exit 1; }
 # IPv6 installer has to remove them when it decides there is nothing to install.
 base_conf 301
 sed -i 's/^IPV6_ENABLED=0/IPV6_ENABLED=1/' "$CONF"
-rm -f "$SNAP" "$PIDF"
+rm -f "$RUNFILE" "$PIDF"
 : > "$RULES"
 sh "$work/S51nfqws2" firewall_ip6tables >/dev/null
 base_conf 301
