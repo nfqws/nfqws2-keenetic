@@ -55,8 +55,7 @@ case "$1" in
     ;;
   restart)
     stop
-    # Start with a fresh shell even if stop found no daemon.
-    exec "$0" start
+    start
     ;;
   firewall_iptables)
     firewall_iptables

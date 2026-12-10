@@ -10,6 +10,9 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
+if [ -f "${RUNFILE:-}" ]; then
+  . "$RUNFILE"
+fi
 
 is_running() {
   if [ ! -f "$PIDFILE" ]; then
@@ -46,16 +49,6 @@ is_running() {
   # 0 = true, 1 = false
   return 0
 }
-
-# A stopped daemon's snapshot must not override a fresh start.
-if [ -f "${RUNFILE:-}" ]; then
-  case "${action:-}" in
-    start|boot|reload|trace)
-      if is_running; then . "$RUNFILE"; fi
-      ;;
-    *) . "$RUNFILE" ;;
-  esac
-fi
 
 status_service() {
   if is_running; then
