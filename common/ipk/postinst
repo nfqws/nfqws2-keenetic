@@ -5,6 +5,17 @@ INIT_SCRIPT="/opt/etc/init.d/S51nfqws2"
 INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 BINFILE="/opt/usr/bin/nfqws2"
 
+# The same guard as in preinst, for the same paths: with IPKG_INSTROOT set everything
+# below acts on the build host and not on the image being assembled, so an offline
+# install must not stop or start a service, detect the host's WAN or rewrite the host's
+# conf. It has to be an early exit and not a wrapper around the block: where the OpenWrt
+# build system installs this script as postinst-pkg, functions.sh sources it in a
+# subshell and the init.d enable loop that follows still has to run, and the apk build
+# inlines it as the last thing in post-install.
+if [ -n "${IPKG_INSTROOT:-}" ]; then
+  exit 0
+fi
+
 stop_func() {
   if [ -f "$INIT_SCRIPT" ]; then
     $INIT_SCRIPT stop
@@ -25,13 +36,30 @@ isp_interface_func() {
   # One line per default route, so a router with a backup WAN yields two. The
   # conf takes interfaces space separated (see the header of nfqws2.conf), and a
   # newline inside the sed replacement below kills sed outright.
-  route | grep '^default' | grep -o '[^ ]*$' | tr '\n' ' ' | sed 's/ $//'
+  # Two default routes on one interface are one interface: _startup_args counts the
+  # words to decide on --bind-fix4 and _firewall_start installs the rule set per word,
+  # so a duplicate would double the rules for the same device. The key is the last
+  # field of the route line, never the gateway, and the seen list is space padded so
+  # that eth0 and eth0v64493 stay two interfaces. Order is kept.
+  local IFACE SEEN= OUT=
+  for IFACE in $(route | grep '^default' | grep -o '[^ ]*$'); do
+    case " $SEEN " in
+      *" $IFACE "*) continue ;;
+    esac
+    SEEN="$SEEN $IFACE"
+    OUT="$OUT$IFACE "
+  done
+  printf '%s\n' "${OUT% }"
 }
 
 ipv6_enabled_func() {
   # $1 - interface, e.g. eth3
-  enabled=$(ip -f inet6 addr show dev "$1" 2>/dev/null | grep "scope global")
-  return $([ -z "$enabled" ])
+  # `return $(...)` cannot carry a status: the substitution expands to the command's
+  # stdout, which is empty here, so bare `return` falls back to whatever the shell
+  # calls the last command and the polarity becomes shell dependent (inverted under
+  # bash, accidentally correct under dash and busybox ash). grep is the last command,
+  # so its status is the return value: 0 = has a global IPv6 address.
+  ip -f inet6 addr show dev "$1" 2>/dev/null | grep -q "scope global"
 }
 
 install_config_func() {
@@ -55,7 +83,10 @@ install_config_func() {
       return
     fi
 
-    sed -i -E "s#^ISP_INTERFACE=\".+\"#ISP_INTERFACE=\"$DEF_IFACE\"#" $CONFFILE
+    # `[^"]*` and not `.+`: a config an earlier version left with ISP_INTERFACE="" has
+    # to be repaired by the next auto-detection, and `.+` requires a character inside
+    # the quotes, so the field would stay empty and no rule would ever be installed.
+    sed -i -E "s#^ISP_INTERFACE=\"[^\"]*\"#ISP_INTERFACE=\"$DEF_IFACE\"#" $CONFFILE
     echo "Detected ISP interface: $DEF_IFACE"
 
     # IPv6: any detected interface is enough. A router with a backup WAN can be

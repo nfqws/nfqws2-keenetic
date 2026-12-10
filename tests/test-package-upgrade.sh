@@ -8,13 +8,19 @@ export TEST_ROOT="$work/root"
 mkdir -p "$TEST_ROOT/etc/init.d" "$TEST_ROOT/etc/nfqws2" "$TEST_ROOT/tmp"
 
 # Apply the same OpenWrt path conversion as packages.mk, then sandbox all paths.
-# Replace /tmp first so it cannot rewrite the temporary prefix added for /etc.
+# Replace /tmp first so it cannot rewrite the temporary prefix added for /etc. The bare
+# `"/tmp"` rule is for preinst's `mkdir -p /opt/tmp`, which the `"/tmp/` rule cannot
+# match and which would otherwise run against the real /tmp of whatever box runs the
+# suite; it cannot match the output of the first rule, whose quote is followed by
+# $TEST_ROOT and not by /tmp.
 sed 's#/opt/#/#g' "$repo/common/ipk/preinst" |
   sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
+      -e "s#\"/tmp\"#\"$TEST_ROOT/tmp\"#g" \
       -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
       -e 's/^CURRENT_VERSION=0 /CURRENT_VERSION=1 /' > "$work/preinst"
 
-cat > "$TEST_ROOT/etc/init.d/nfqws2-keenetic" <<'EOF'
+make_init_stub() {
+  cat > "$TEST_ROOT/etc/init.d/nfqws2-keenetic" <<'EOF'
 #!/bin/sh
 set -eu
 test "$1" = stop
@@ -23,11 +29,14 @@ test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
 echo stop >> "$TEST_ROOT/stops"
 exit "${STOP_STATUS:-0}"
 EOF
-chmod +x "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
+  chmod +x "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
+}
+make_init_stub
 
 reset_config() {
   printf 'CONFIG_VERSION=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
   rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+  rm -rf "$TEST_ROOT/tmp/nfqws2_install_type"
   : > "$TEST_ROOT/stops"
 }
 
@@ -36,16 +45,41 @@ reset_config
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test "$(cat "$TEST_ROOT/stops")" = stop
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+# The marker carries the final mode and is written once: a config older than the
+# package's schema is migrated away, so postinst has to detect the interface again.
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install
 
-# Fresh installs and offline image installation must not stop a live service.
+# An upgrade that needs no migration keeps the mode it was called with.
+reset_config
+printf 'CONFIG_VERSION=1\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
+test "$(cat "$TEST_ROOT/stops")" = stop
+test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = 1.4.0
+
+# Fresh installs and offline image installation must not stop a live service, and an
+# offline install must not touch the build host: with IPKG_INSTROOT set the absolute
+# paths in the script point at the host, not at the image being assembled.
 for mode in install offline; do
   reset_config
+  printf 'NFQUEUE_NUM=300\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+  mkdir -p "$work/image/etc/nfqws2"
+  printf 'CONFIG_VERSION=9\n' > "$work/image/etc/nfqws2/nfqws2.conf"
   if [ "$mode" = install ]; then
     PKG_UPGRADE=0 IPKG_INSTROOT= sh "$work/preinst" install >/dev/null
+    test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install
   else
     PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" sh "$work/preinst" 1.4.0 >/dev/null
+    # An offline install runs nothing here at all, marker included.
+    test ! -e "$TEST_ROOT/tmp/nfqws2_install_type" || { echo 'an offline install must not write the host marker' >&2; exit 1; }
   fi
   test ! -s "$TEST_ROOT/stops"
+  if [ "$mode" = offline ]; then
+    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not move the host config' >&2; exit 1; }
+    test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" || { echo 'an offline install must not migrate the host config' >&2; exit 1; }
+    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run" || { echo 'an offline install must not remove the host snapshot' >&2; exit 1; }
+    grep -q 'CONFIG_VERSION=9' "$work/image/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not change the image' >&2; exit 1; }
+  fi
 done
 
 # A failed stop must abort before migrating the config.
@@ -83,7 +117,15 @@ route() { printf "$ROUTE_OUT"; }
 ip() {
   # -f inet6 addr show dev <iface>: a global address only on the GLOBAL_WAN interface,
   # link-local everywhere else. An empty GLOBAL_WAN means "nowhere".
-  dev=${*##*dev }
+  # The device is the argument after `dev`. `${*##*dev }` is not an option: bash
+  # applies the pattern to each positional parameter, dash to the joined string, so
+  # the stub answers for the wrong device under one of them.
+  dev=
+  prev=
+  for arg in "$@"; do
+    if [ "$prev" = dev ]; then dev=$arg; fi
+    prev=$arg
+  done
   if [ -n "${GLOBAL_WAN:-}" ] && [ "$dev" = "$GLOBAL_WAN" ]; then
     printf 'inet6 2001:db8::1/64 scope global %s\n' "$dev"
   else
@@ -93,40 +135,131 @@ ip() {
 . "$1"
 EOF
 fixture_conf() {
-  printf 'CONFIG_VERSION=1\nISP_INTERFACE="eth3"\nIPV6_ENABLED=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+  # $1 = the ISP_INTERFACE value to start with. `${1-eth3}` and not `${1:-eth3}`, so an
+  # explicit empty string survives and a case can test it.
+  printf 'CONFIG_VERSION=1\nISP_INTERFACE="%s"\nIPV6_ENABLED=0\n' "${1-eth3}" > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
   echo install > "$TEST_ROOT/tmp/nfqws2_install_type"
 }
 conf() { cat "$TEST_ROOT/etc/nfqws2/nfqws2.conf"; }
 
-fixture_conf
-ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 nwg1\n' \
-  sh "$work/run" "$work/postinst" >/dev/null
-conf | grep -q 'ISP_INTERFACE="eth0 nwg1"' || { echo 'two default routes must join with a space' >&2; exit 1; }
+# The polarity of ipv6_enabled_func is exactly what differs between these shells, and
+# the reproduction that found it needed postinst itself run by the chosen interpreter,
+# so every case below runs under each interpreter that is installed.
+INTERPS=sh
+for cand in dash bash; do
+  command -v "$cand" >/dev/null 2>&1 && INTERPS="$INTERPS $cand"
+done
+# busybox needs its applet as an argument, and a list entry is word split, so it gets a
+# wrapper: as "busybox sh" it would arrive as two entries and busybox would look for an
+# applet named after the script.
+if command -v busybox >/dev/null 2>&1; then
+  printf '#!/bin/sh\nexec busybox sh "$@"\n' > "$work/interp-busybox"
+  chmod +x "$work/interp-busybox"
+  INTERPS="$INTERPS $work/interp-busybox"
+fi
 
-fixture_conf
-ROUTE_OUT='' sh "$work/run" "$work/postinst" >/dev/null
-conf | grep -q 'ISP_INTERFACE="eth3"' || { echo 'no default route must leave ISP_INTERFACE alone' >&2; exit 1; }
+check_postinst() {
+  # $1 interpreter, $2 ROUTE_OUT, $3 GLOBAL_WAN, $4 starting ISP_INTERFACE,
+  # $5 expected conf substring, $6 what the case is about,
+  # $7 expected postinst output, optional: a case whose expected conf value is the one
+  # the fixture already wrote passes even when detection never ran at all.
+  fixture_conf "$4"
+  # IPKG_INSTROOT cleared, not merely unset: an OpenWrt SDK shell that runs the suite
+  # exports it, and then postinst would take its offline path and every case below would
+  # pass on a conf nothing touched.
+  out=$(env IPKG_INSTROOT= ROUTE_OUT="$2" GLOBAL_WAN="$3" $1 "$work/run" "$work/postinst" 2>&1)
+  conf | grep -q "$5" || { echo "$6 [$1]" >&2; exit 1; }
+  if [ -n "${7:-}" ]; then
+    case "$out" in
+      *"$7"*) ;;
+      *) echo "$6: postinst reported nothing about it, said: $out [$1]" >&2; exit 1 ;;
+    esac
+  fi
+}
 
-# IPv6 has to be looked for on every detected interface: with an IPv4-only wan0 and a
-# global address on wan1, checking the first one and writing IPV6_ENABLED=0 leaves
-# every WAN without IPv6 rules.
-fixture_conf
-GLOBAL_WAN=wan1 ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 wan1\n' \
-  sh "$work/run" "$work/postinst" >/dev/null
-conf | grep -q 'IPV6_ENABLED=1' || { echo 'a global IPv6 on the second WAN must enable IPv6' >&2; exit 1; }
+for interp in $INTERPS; do
+  check_postinst "$interp" \
+    'default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 nwg1\n' \
+    '' eth3 'ISP_INTERFACE="eth0 nwg1"' 'two default routes must join with a space'
 
-fixture_conf
-ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\n' sh "$work/run" "$work/postinst" >/dev/null
-conf | grep -q 'IPV6_ENABLED=0' || { echo 'no global IPv6 must keep IPv6 off' >&2; exit 1; }
+  check_postinst "$interp" '' '' eth3 'ISP_INTERFACE="eth3"' \
+    'no default route must leave ISP_INTERFACE alone' 'No default route detected'
+
+  # Two default routes on one interface are one interface: _startup_args counts the
+  # words to decide on --bind-fix4, and _firewall_start installs the rule set per word,
+  # so a duplicate doubles the rules for the same device.
+  check_postinst "$interp" \
+    'default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 wan0\ndefault 3.3.3.3 0.0.0.0 UG 0 0 0 wan1\n' \
+    '' eth3 'ISP_INTERFACE="wan0 wan1"' 'two default routes on one interface are one interface'
+
+  # Interface names one of which is a substring of the other are two interfaces, and the
+  # longer one has to come first: the seen list is space padded, and a `*$IFACE*` match
+  # would drop eth0 as a substring of the eth0v64493 already seen.
+  check_postinst "$interp" \
+    'default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0v64493\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 eth0\n' \
+    '' eth3 'ISP_INTERFACE="eth0v64493 eth0"' 'substring interface names are two interfaces'
+
+  # A config an earlier version left with ISP_INTERFACE="" has to be repaired by the
+  # next auto-detection: `.+` requires a character inside the quotes.
+  check_postinst "$interp" \
+    'default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\n' \
+    '' '' 'ISP_INTERFACE="wan0"' 'an empty ISP_INTERFACE must be replaced'
+
+  # IPv6 has to be looked for on every detected interface: with an IPv4-only wan0 and a
+  # global address on wan1, checking the first one and writing IPV6_ENABLED=0 leaves
+  # every WAN without IPv6 rules.
+  check_postinst "$interp" \
+    'default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\ndefault 2.2.2.2 0.0.0.0 UG 0 0 0 wan1\n' \
+    wan1 eth3 'IPV6_ENABLED=1' 'a global IPv6 on the second WAN must enable IPv6' 'Detected IPv6: 1'
+
+  # IPV6_ENABLED=0 is also what the fixture wrote, so this case has to see the detection
+  # report, not only the value it started with.
+  check_postinst "$interp" 'default 1.1.1.1 0.0.0.0 UG 0 0 0 wan0\n' '' eth3 \
+    'IPV6_ENABLED=0' 'no global IPv6 must keep IPv6 off' 'Detected IPv6: 0'
+done
+
+# An offline image install must leave the build host alone. postinst walks the same
+# absolute paths as preinst, and with no marker - preinst writes none when
+# IPKG_INSTROOT is set - its NFQWS_INSTALL_TYPE defaults to `install`, so it would stop
+# the host service, detect the host's WAN and start it again. The host conf here says
+# ppp0 and the stub reports eth0, so a missing guard rewrites it.
+# The stub is S51nfqws2 because that is the only name postinst's top level stop and
+# start gates check; nfqws2-keenetic alone would leave the service path unreachable and
+# the assertion below true for the wrong reason.
+printf 'CONFIG_VERSION=1\nISP_INTERFACE="ppp0"\nIPV6_ENABLED=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+rm -f "$TEST_ROOT/tmp/nfqws2_install_type"
+cat > "$TEST_ROOT/etc/init.d/S51nfqws2" <<EOF
+#!/bin/sh
+echo "\$1" >> "$TEST_ROOT/stops"
+EOF
+chmod +x "$TEST_ROOT/etc/init.d/S51nfqws2"
+: > "$TEST_ROOT/stops"
+env ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\n' IPKG_INSTROOT="$work/image" \
+  sh "$work/run" "$work/postinst" >"$work/offline" 2>&1
+test ! -s "$TEST_ROOT/stops" || { echo "an offline install must not stop or start the host service: $(cat "$TEST_ROOT/stops")" >&2; exit 1; }
+grep -q 'ISP_INTERFACE="ppp0"' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not detect the host interface' >&2; exit 1; }
+grep -q 'IPV6_ENABLED=0' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not touch IPV6_ENABLED' >&2; exit 1; }
+test ! -s "$work/offline" || { echo "an offline install must not report anything: $(cat "$work/offline")" >&2; exit 1; }
 
 # A marker preinst cannot write is worse than a failed preinst: postinst then treats
 # the upgrade as a fresh install and rewrites ISP_INTERFACE and IPV6_ENABLED over the
-# user's values.
+# user's values. The marker is written before the service is stopped and before the
+# config moves, so this failure has to leave the box exactly as it was.
+reset_config
+printf 'NFQUEUE_NUM=300\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
 mkdir -p "$TEST_ROOT/tmp/nfqws2_install_type"
+# An earlier case removes the init stub and the offline case installs one that only
+# logs, so without this the stop is unreachable and the ordering assertion below would
+# pass for the wrong reason.
+make_init_stub
 rc=0
-PKG_UPGRADE=0 IPKG_INSTROOT= sh "$work/preinst" install >"$work/marker" 2>&1 || rc=$?
+PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >"$work/marker" 2>&1 || rc=$?
 test "$rc" -ne 0 || { echo 'preinst must fail when the marker cannot be written' >&2; exit 1; }
 grep -q 'nfqws2_install_type' "$work/marker" || { echo 'preinst must say what failed' >&2; exit 1; }
+test ! -s "$TEST_ROOT/stops" || { echo 'a failed marker write must not stop the service' >&2; exit 1; }
+test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'a failed marker write must not move the config' >&2; exit 1; }
+test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" || { echo 'a failed marker write must not migrate the config' >&2; exit 1; }
+test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run" || { echo 'a failed marker write must not remove the snapshot' >&2; exit 1; }
 rmdir "$TEST_ROOT/tmp/nfqws2_install_type"
 
-echo 'Package upgrade stop checks passed'
+echo 'Package upgrade and interface detection checks passed'

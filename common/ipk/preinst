@@ -4,21 +4,14 @@ CURRENT_VERSION=0  # This variable set by build
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
-# APK upgrades do not run prerm. Stop before replacing files or migrating config.
-INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
-if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -z "${IPKG_INSTROOT:-}" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
-  "$INIT_SCRIPT_OWRT" stop || exit $?
+# Everything below acts on the installed system: the service, the config, the snapshot
+# and the marker postinst reads. With IPKG_INSTROOT set those absolute paths belong to
+# the build host and not to the image being assembled, so an offline install changes
+# nothing here. The migration then runs on the first upgrade on the device, where the
+# paths are the real ones.
+if [ -n "${IPKG_INSTROOT:-}" ]; then
+  exit 0
 fi
-
-# Set `install` or `upgrade` for postinst script. preinst runs before the payload
-# is unpacked and only the multiarch package ships /opt/tmp (packages.mk
-# _binary-multi), so the directory has to be created here. Both writes have to be
-# checked: without a marker, postinst treats every upgrade as a fresh install and
-# rewrites ISP_INTERFACE and IPV6_ENABLED over the user's values, and a full volume
-# or a read-only mount fails the write silently while preinst still reports success.
-mkdir -p /opt/tmp || { echo "Cannot create /opt/tmp" >&2; exit 1; }
-echo "$1" > "/opt/tmp/nfqws2_install_type" ||
-  { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
 
 # Migrations
 NEED_MIGRATION_CONF=0
@@ -32,27 +25,59 @@ elif [ "$INSTALLED_VERSION" -lt "$CURRENT_VERSION" ]; then
   NEED_MIGRATION_CONF=1
 fi
 
+# Set `install` or `upgrade` for postinst script. preinst runs before the payload
+# is unpacked and only the multiarch package ships /opt/tmp (packages.mk
+# _binary-multi), so the directory has to be created here. Both writes have to be
+# checked: without a marker, postinst treats every upgrade as a fresh install and
+# rewrites ISP_INTERFACE and IPV6_ENABLED over the user's values, and a full volume
+# or a read-only mount fails the write silently while preinst still reports success.
+#
+# Written once and before anything else, with its final value: `install` when the
+# config is migrated away, so postinst detects the interface again instead of keeping
+# the values of the schema that is about to be replaced. A marker that cannot be
+# written must not have stopped the service or moved the config already, and a second
+# write after the migration is a second chance to fail half way.
+if [ "$NEED_MIGRATION_CONF" -ne 0 ]; then
+  MARKER_VALUE=install
+else
+  MARKER_VALUE=$1
+fi
+
+mkdir -p "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
+echo "$MARKER_VALUE" > "/opt/tmp/nfqws2_install_type" ||
+  { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
+
+# APK upgrades do not run prerm. Stop before replacing files or migrating config.
+INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
+  "$INIT_SCRIPT_OWRT" stop || exit $?
+fi
+
 if [ $NEED_MIGRATION_CONF -ne 0 ]; then
   if [ -f "$CONFFILE" ]; then
-    # Old config
-    mv "$CONFFILE" "$CONFFILE-old"
+    # Old config. The status is the precondition of the message below: a read-only or
+    # full filesystem fails the move, and a reported move that did not happen leaves
+    # the old schema conf under the new package with the snapshot still overriding it.
+    mv "$CONFFILE" "$CONFFILE-old" || {
+      echo "Cannot move $CONFFILE to $CONFFILE-old" >&2
+      exit 1
+    }
     echo "Old configuration file was moved to $CONFFILE-old"
   fi
 
   # The snapshot the running daemon wrote is in the old schema's terms (it
   # overrides the conf, see etc/init.d/common), so it must not be sourced on top
   # of the newly installed config.
-  rm -f "$CONFFILE.run"
-
-  # We need clean install
-  echo "install" > "/opt/tmp/nfqws2_install_type" ||
-    { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
+  rm -f "$CONFFILE.run" || { echo "Cannot remove $CONFFILE.run" >&2; exit 1; }
 fi
 
 if [ $NEED_MIGRATION_LIST -ne 0 ]; then
   if [ -f "$LISTFILE" ]; then
     # Old list
-    mv "$LISTFILE" "$LISTFILE-old"
+    mv "$LISTFILE" "$LISTFILE-old" || {
+      echo "Cannot move $LISTFILE to $LISTFILE-old" >&2
+      exit 1
+    }
     echo "user.list file was moved to $LISTFILE-old"
   fi
 fi
