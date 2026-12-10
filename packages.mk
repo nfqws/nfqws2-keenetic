@@ -93,7 +93,7 @@ _ipk:
 	make _conffiles
 	make _control
 	make _scripts
-	cd out/$(BUILD_DIR)/control; tar czvf ../control.tar.gz .; cd ../../..
+	cd out/$(BUILD_DIR)/control && tar czvf ../control.tar.gz --owner=0 --group=0 --numeric-owner .
 
 	# data.tar.gz
 	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/var/log
@@ -115,13 +115,12 @@ _ipk:
 
 	make _lua
 
-	cd out/$(BUILD_DIR)/data; tar czvf ../data.tar.gz .; cd ../../..
+	cd out/$(BUILD_DIR)/data && tar czvf ../data.tar.gz --owner=0 --group=0 --numeric-owner .
 
 	# ipk
 	echo 2.0 > out/$(BUILD_DIR)/debian-binary
-	cd out/$(BUILD_DIR); \
-	tar czvf ../$(FILENAME) control.tar.gz data.tar.gz debian-binary; \
-	cd ../..
+	cd out/$(BUILD_DIR) && \
+	tar czvf ../$(FILENAME) --owner=0 --group=0 --numeric-owner control.tar.gz data.tar.gz debian-binary
 
 _apk:
 	make _clean

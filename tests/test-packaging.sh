@@ -43,6 +43,11 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     cmp fixture/arm64/lua/zapret-lib.lua.gz unpack/opt/etc/nfqws2/lua/zapret-lib.lua.gz
     rm -rf unpack
 done
+for f in out/*.ipk out/*/control.tar.gz out/*/data.tar.gz; do
+    listing=$(tar -tvzf "$f")
+    bad=$(printf '%s\n' "$listing" | awk '$2 != "0/0" {print $2}')
+    test -z "$bad" || { echo "$f is owned by ${bad%%$'\n'*}, not 0/0" >&2; exit 1; }
+done
 for dir in out/all/data/opt out/openwrt/data; do
     test "$(find "$dir/tmp/nfqws2_binary" -type f | wc -l)" -eq 7
     for entry in 'mipsel:mipselsf' 'mips:mipssf' 'mips64:mips64' 'aarch64:arm64' 'armv7:arm' 'x86:x86' 'x86_64:x86_64'; do
