@@ -93,12 +93,6 @@ _ipk:
 	make _conffiles
 	make _control
 	make _scripts
-	# --owner/--group/--numeric-owner: tar records the builder, and in CI that is
-	# the runner's uid (1001). opkg extracts as root and restores it, leaving the
-	# conf, the init script and the blobs owned by a uid the router does not know
-	# - and owned by a real local user on multi-user x86 hosts, where root sources
-	# that conf. This normalizes owner and group only; file mtimes still vary
-	# between builds, so the archive is not byte-reproducible.
 	cd out/$(BUILD_DIR)/control && tar czvf ../control.tar.gz --owner=0 --group=0 --numeric-owner .
 
 	# data.tar.gz
