@@ -10,8 +10,15 @@ if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -z "${IPKG_INSTROOT:-}" ] && [ -x "$INIT_S
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 
-# Set `install` or `upgrade` for postinst script
-echo "$1" > "/opt/tmp/nfqws2_install_type"
+# Set `install` or `upgrade` for postinst script. preinst runs before the payload
+# is unpacked and only the multiarch package ships /opt/tmp (packages.mk
+# _binary-multi), so the directory has to be created here. Both writes have to be
+# checked: without a marker, postinst treats every upgrade as a fresh install and
+# rewrites ISP_INTERFACE and IPV6_ENABLED over the user's values, and a full volume
+# or a read-only mount fails the write silently while preinst still reports success.
+mkdir -p /opt/tmp || { echo "Cannot create /opt/tmp" >&2; exit 1; }
+echo "$1" > "/opt/tmp/nfqws2_install_type" ||
+  { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
 
 # Migrations
 NEED_MIGRATION_CONF=0
@@ -32,8 +39,14 @@ if [ $NEED_MIGRATION_CONF -ne 0 ]; then
     echo "Old configuration file was moved to $CONFFILE-old"
   fi
 
+  # The snapshot the running daemon wrote is in the old schema's terms (it
+  # overrides the conf, see etc/init.d/common), so it must not be sourced on top
+  # of the newly installed config.
+  rm -f "$CONFFILE.run"
+
   # We need clean install
-  echo "install" > "/opt/tmp/nfqws2_install_type"
+  echo "install" > "/opt/tmp/nfqws2_install_type" ||
+    { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
 fi
 
 if [ $NEED_MIGRATION_LIST -ne 0 ]; then

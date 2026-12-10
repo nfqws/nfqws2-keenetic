@@ -22,7 +22,10 @@ start_func() {
 }
 
 isp_interface_func() {
-  route | grep '^default' | grep -o '[^ ]*$'
+  # One line per default route, so a router with a backup WAN yields two. The
+  # conf takes interfaces space separated (see the header of nfqws2.conf), and a
+  # newline inside the sed replacement below kills sed outright.
+  route | grep '^default' | grep -o '[^ ]*$' | tr '\n' ' ' | sed 's/ $//'
 }
 
 ipv6_enabled_func() {
@@ -40,13 +43,33 @@ install_config_func() {
   fi
 
   if [ "$NFQWS_INSTALL_TYPE" = "install" ]; then
-    # Interface
+    # Interface. An empty result means `route` was not usable (the PATH of a
+    # maintainer script has no /opt/sbin) or there is no default route yet.
+    # Writing ISP_INTERFACE="" in that case is worse than writing nothing: every
+    # NFQUEUE rule lives in `for IFACE in $ISP_INTERFACE`, so the service starts,
+    # reports success and queues nothing at all.
     local DEF_IFACE=$(isp_interface_func)
+    if [ -z "$DEF_IFACE" ]; then
+      echo "No default route detected, keeping ISP_INTERFACE as configured"
+      echo "Check ISP_INTERFACE in $CONFFILE before starting the service"
+      return
+    fi
+
     sed -i -E "s#^ISP_INTERFACE=\".+\"#ISP_INTERFACE=\"$DEF_IFACE\"#" $CONFFILE
     echo "Detected ISP interface: $DEF_IFACE"
 
-    # IPv6
-    local IPV6=$(ipv6_enabled_func "$DEF_IFACE" && echo 1 || echo 0)
+    # IPv6: any detected interface is enough. A router with a backup WAN can be
+    # IPv4-only on the first one and have a global address on the second, and the
+    # rules are installed per interface, so checking one and writing 0 turns IPv6
+    # off for all of them. `ip` takes a single device, hence the loop.
+    local IPV6=0
+    local IFACE
+    for IFACE in $DEF_IFACE; do
+      if ipv6_enabled_func "$IFACE"; then
+        IPV6=1
+        break
+      fi
+    done
     sed -i -E "s#^IPV6_ENABLED=([0-9]+)#IPV6_ENABLED=$IPV6#" $CONFFILE
     echo "Detected IPv6: $IPV6"
 
