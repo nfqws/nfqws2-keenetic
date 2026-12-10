@@ -2,31 +2,20 @@
 
 CURRENT_VERSION=0  # This variable set by build
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
-LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
-# APK upgrades do not run prerm. Stop before replacing files or migrating config.
-INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
-
-# An offline install must leave this machine alone, and every path below is absolute:
-# without this the build host's service is stopped, its conf migrated and its marker
-# written. postinst exits at the same point, so a stop here would not be undone by a start
-# there. Two signals because neither manager sets both: the SDK exports IPKG_INSTROOT, opkg
-# never does - not for --offline-root, not for -o - and exports PKG_ROOT instead, which is
-# "/" on a normal install. apk exports neither, because it chroots its hooks.
+# Skip host-side changes when installing into an offline root.
 if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
   exit 0
 fi
 
+# APK upgrades do not run prerm. Stop before replacing files or migrating config.
+INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 
-# Set `install` or `upgrade` for postinst script
-echo "$1" > "/opt/tmp/nfqws2_install_type"
-
 # Migrations
 NEED_MIGRATION_CONF=0
-NEED_MIGRATION_LIST=0
 
 INSTALLED_VERSION=$(grep -E '^CONFIG_VERSION=' "$CONFFILE" 2>/dev/null | grep -oE '[0-9]+$')
 
@@ -36,23 +25,21 @@ elif [ "$INSTALLED_VERSION" -lt "$CURRENT_VERSION" ]; then
   NEED_MIGRATION_CONF=1
 fi
 
-if [ $NEED_MIGRATION_CONF -ne 0 ]; then
-  if [ -f "$CONFFILE" ]; then
-    # Old config
-    mv "$CONFFILE" "$CONFFILE-old"
-    echo "Old configuration file was moved to $CONFFILE-old"
-  fi
-
-  # We need clean install
-  echo "install" > "/opt/tmp/nfqws2_install_type"
+NFQWS_INSTALL_TYPE=install
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ "$NEED_MIGRATION_CONF" -eq 0 ]; then
+  NFQWS_INSTALL_TYPE=upgrade
 fi
 
-if [ $NEED_MIGRATION_LIST -ne 0 ]; then
-  if [ -f "$LISTFILE" ]; then
-    # Old list
-    mv "$LISTFILE" "$LISTFILE-old"
-    echo "user.list file was moved to $LISTFILE-old"
-  fi
+mkdir -p -m 1777 "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
+echo "$NFQWS_INSTALL_TYPE" > "/opt/tmp/nfqws2_install_type" ||
+  { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
+
+if [ $NEED_MIGRATION_CONF -ne 0 ] && [ -f "$CONFFILE" ]; then
+  mv "$CONFFILE" "$CONFFILE-old" || {
+    echo "Cannot move $CONFFILE to $CONFFILE-old" >&2
+    exit 1
+  }
+  echo "Old configuration file was moved to $CONFFILE-old"
 fi
 
 exit 0
