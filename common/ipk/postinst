@@ -1,34 +1,35 @@
 #!/bin/sh
 
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
-INIT_SCRIPT="/opt/etc/init.d/S51nfqws2"
-INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 BINFILE="/opt/usr/bin/nfqws2"
+PACKAGE_FORMAT=entware
+case "$PACKAGE_FORMAT" in
+  entware) INIT_SCRIPT="/opt/etc/init.d/S51nfqws2" ;;
+  apk) INIT_SCRIPT="/opt/etc/init.d/nfqws2-keenetic" ;;  # The SDK already attempted a start.
+  ipk) INIT_SCRIPT="" ;;  # OpenWrt starts the service after postinst.
+esac
 
-stop_func() {
-  if [ -f "$INIT_SCRIPT" ]; then
-    $INIT_SCRIPT stop
-  elif [ -f "$INIT_SCRIPT_OWRT" ]; then
-    $INIT_SCRIPT_OWRT stop
-  fi
-}
-
-start_func() {
-  if [ -f "$INIT_SCRIPT" ]; then
-    $INIT_SCRIPT start
-  elif [ -f "$INIT_SCRIPT_OWRT" ]; then
-    $INIT_SCRIPT_OWRT start
-  fi
-}
+# Skip host-side changes when installing into an offline root.
+if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
+  echo "Offline install (IPKG_INSTROOT=${IPKG_INSTROOT:-} PKG_ROOT=${PKG_ROOT:-}): no service call, no interface detection, no binary selection"
+  exit 0
+fi
 
 isp_interface_func() {
-  route | grep '^default' | grep -o '[^ ]*$'
+  # Keep distinct interfaces in route order.
+  local IFACE IFACES=
+  for IFACE in $(route | grep '^default' | grep -o '[^ ]*$'); do
+    case " $IFACES " in
+      *" $IFACE "*) continue ;;
+    esac
+    IFACES="$IFACES $IFACE"
+  done
+  printf '%s\n' "${IFACES# }"
 }
 
 ipv6_enabled_func() {
   # $1 - interface, e.g. eth3
-  enabled=$(ip -f inet6 addr show dev "$1" 2>/dev/null | grep "scope global")
-  return $([ -z "$enabled" ])
+  ip -f inet6 addr show dev "$1" 2>/dev/null | grep -q "scope global"
 }
 
 install_config_func() {
@@ -40,13 +41,24 @@ install_config_func() {
   fi
 
   if [ "$NFQWS_INSTALL_TYPE" = "install" ]; then
-    # Interface
     local DEF_IFACE=$(isp_interface_func)
-    sed -i -E "s#^ISP_INTERFACE=\".+\"#ISP_INTERFACE=\"$DEF_IFACE\"#" $CONFFILE
+    if [ -z "$DEF_IFACE" ]; then
+      echo "No default route detected, keeping ISP_INTERFACE as configured"
+      echo "Check ISP_INTERFACE in $CONFFILE before starting the service"
+      return
+    fi
+
+    sed -i -E "s#^ISP_INTERFACE=\"[^\"]*\"#ISP_INTERFACE=\"$DEF_IFACE\"#" $CONFFILE
     echo "Detected ISP interface: $DEF_IFACE"
 
-    # IPv6
-    local IPV6=$(ipv6_enabled_func "$DEF_IFACE" && echo 1 || echo 0)
+    local IPV6=0
+    local IFACE
+    for IFACE in $DEF_IFACE; do
+      if ipv6_enabled_func "$IFACE"; then
+        IPV6=1
+        break
+      fi
+    done
     sed -i -E "s#^IPV6_ENABLED=([0-9]+)#IPV6_ENABLED=$IPV6#" $CONFFILE
     echo "Detected IPv6: $IPV6"
 
@@ -80,18 +92,18 @@ install_binary_func() {
     esac
   fi
 
-  if [ -z $ARCH ]; then
+  if [ -z "$ARCH" ]; then
     ARCH=$(uname -m | grep -oE 'mips|mipsel|mips64|aarch64|armv7|i386|i686|x86_64')
-    if [ "$ARCH" == "mips" ]; then
+    if [ "$ARCH" = "mips" ]; then
       if grep -qE 'system type.*MediaTek' /proc/cpuinfo; then
         ARCH="mipsel"
       fi
-    elif [ "$ARCH" == "i386" ] || [ "$ARCH" == "i686" ]; then
+    elif [ "$ARCH" = "i386" ] || [ "$ARCH" = "i686" ]; then
       ARCH="x86"
     fi
   fi
 
-  if [ -z $ARCH ]; then
+  if [ -z "$ARCH" ]; then
     echo "Failed to detect architecture"
     exit 1
   fi
@@ -103,9 +115,8 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop entware service
 if [ -f "$INIT_SCRIPT" ]; then
-  stop_func
+  "$INIT_SCRIPT" stop
 fi
 
 # Install binary for multiplatform package
@@ -116,9 +127,11 @@ fi
 # Install configuration
 install_config_func
 
-# Start entware service
 if [ -f "$INIT_SCRIPT" ]; then
-  start_func
+  if [ "$PACKAGE_FORMAT" = apk ] && [ "${PKG_UPGRADE:-0}" = 1 ]; then
+    "$INIT_SCRIPT" enabled || exit 0
+  fi
+  exec "$INIT_SCRIPT" start
 fi
 
 exit 0
