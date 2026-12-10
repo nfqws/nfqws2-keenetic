@@ -47,15 +47,28 @@ test "$(cat "$TEST_ROOT/stops")" = stop
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
 # The marker carries the final mode and is written once: a config older than the
 # package's schema is migrated away, so postinst has to detect the interface again.
-test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
+  { echo "a migrated config must force the install marker" >&2; exit 1; }
 
-# An upgrade that needs no migration keeps the mode it was called with.
+# An upgrade that needs no migration keeps the upgrade mode. The argument is a version,
+# which is what apk passes, so the mode cannot come from it: postinst compares the marker
+# to "install" and a version there means detection never runs.
 reset_config
 printf 'CONFIG_VERSION=1\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test "$(cat "$TEST_ROOT/stops")" = stop
 test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
-test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = 1.4.0
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = upgrade ||
+  { echo "an apk upgrade marker must be upgrade, got [$(cat "$TEST_ROOT/tmp/nfqws2_install_type")]" >&2; exit 1; }
+
+# The same install on the apk that runs no prerm and exports nothing: pre-install gets a
+# version and no PKG_UPGRADE, and that is a fresh install as far as postinst is concerned.
+reset_config
+printf 'CONFIG_VERSION=1\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+env -u PKG_UPGRADE IPKG_INSTROOT= sh "$work/preinst" 1.5.2 >/dev/null
+test ! -s "$TEST_ROOT/stops" || { echo 'a fresh install must not stop the service' >&2; exit 1; }
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
+  { echo "an apk fresh install marker must be install, got [$(cat "$TEST_ROOT/tmp/nfqws2_install_type")]" >&2; exit 1; }
 
 # Fresh installs and offline image installation must not stop a live service, and an
 # offline install must not touch the build host: with IPKG_INSTROOT set the absolute
@@ -66,8 +79,15 @@ for mode in install offline; do
   mkdir -p "$work/image/etc/nfqws2"
   printf 'CONFIG_VERSION=9\n' > "$work/image/etc/nfqws2/nfqws2.conf"
   if [ "$mode" = install ]; then
+    # reset_config leaves CONFIG_VERSION=0, which is older than the injected
+    # CURRENT_VERSION, so the migration branch would write `install` and this case
+    # would pass whatever PKG_UPGRADE says. opkg exports PKG_UPGRADE=0 on a fresh
+    # install, and a test that reads `0` as an upgrade makes Entware skip interface
+    # detection forever, so the conf has to be at the current schema here.
+    printf 'CONFIG_VERSION=1\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
     PKG_UPGRADE=0 IPKG_INSTROOT= sh "$work/preinst" install >/dev/null
-    test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install
+    test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
+      { echo "PKG_UPGRADE=0 must write install, got [$(cat "$TEST_ROOT/tmp/nfqws2_install_type")]" >&2; exit 1; }
   else
     PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" sh "$work/preinst" 1.4.0 >/dev/null
     # An offline install runs nothing here at all, marker included.

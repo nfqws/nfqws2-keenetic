@@ -37,10 +37,20 @@ fi
 # the values of the schema that is about to be replaced. A marker that cannot be
 # written must not have stopped the service or moved the config already, and a second
 # write after the migration is a second chance to fail half way.
+#
+# The value is not `$1`. opkg passes "install" or "upgrade" there (preinst_configure in
+# libopkg/opkg_install.c), but apk passes a package version (script_args[1] =
+# newpkg->version in apk_db_install_pkg) and OpenWrt registers pre-install on this raw
+# file for apk builds, so the marker used to hold something like 1.5.2 and postinst,
+# which compares it to "install", never detected the interface on an apk install.
+# PKG_UPGRADE is the signal both set: opkg exports it for every maintainer script, and
+# OpenWrt's generated apk pre-upgrade wrapper exports it before inlining this file.
 if [ "$NEED_MIGRATION_CONF" -ne 0 ]; then
   MARKER_VALUE=install
+elif [ "${PKG_UPGRADE:-0}" = "1" ]; then
+  MARKER_VALUE=upgrade
 else
-  MARKER_VALUE=$1
+  MARKER_VALUE=install
 fi
 
 mkdir -p "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
