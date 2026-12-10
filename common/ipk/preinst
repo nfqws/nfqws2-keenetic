@@ -1,6 +1,7 @@
 #!/bin/sh
 
 CURRENT_VERSION=0  # This variable set by build
+PACKAGE_FORMAT=entware
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 
 # Skip host-side changes when installing into an offline root.
@@ -10,7 +11,7 @@ fi
 
 # APK upgrades do not run prerm. Stop before replacing files or migrating config.
 INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
-if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
+if [ "$PACKAGE_FORMAT" = apk ] && [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 
