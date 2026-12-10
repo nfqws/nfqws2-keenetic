@@ -73,7 +73,7 @@ test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
 # Fresh installs and offline image installation must not stop a live service, and an
 # offline install must not touch the build host: with IPKG_INSTROOT set the absolute
 # paths in the script point at the host, not at the image being assembled.
-for mode in install offline; do
+for mode in install offline offline-root offline-both; do
   reset_config
   printf 'NFQUEUE_NUM=300\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
   mkdir -p "$work/image/etc/nfqws2"
@@ -89,18 +89,47 @@ for mode in install offline; do
     test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
       { echo "PKG_UPGRADE=0 must write install, got [$(cat "$TEST_ROOT/tmp/nfqws2_install_type")]" >&2; exit 1; }
   else
-    PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" sh "$work/preinst" 1.4.0 >/dev/null
+    if [ "$mode" = offline ]; then
+      PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" sh "$work/preinst" 1.4.0 >/dev/null
+    elif [ "$mode" = offline-both ]; then
+      # IPKG_INSTROOT alone makes this offline, and PKG_ROOT=/ is what opkg exports on a
+      # normal install, so the second signal must not cancel the first: the gate is
+      # `A || (B && C)`, and without the braces it parses as `(A || B) && C` and this
+      # install runs against the host.
+      PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" PKG_ROOT=/ sh "$work/preinst" 1.4.0 >/dev/null
+    else
+      # `opkg --offline-root <dir>` and `-o <dir>` never export IPKG_INSTROOT; opkg has
+      # no such variable at all. They export PKG_ROOT, the destination root of the
+      # package. opkg runs no maintainer script under offline_root unless
+      # --force-postinstall, so this is that invocation: the hook runs, PKG_ROOT names
+      # the image, and without the second signal it acts on the host instead.
+      PKG_UPGRADE=1 PKG_ROOT="$work/image" IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
+    fi
     # An offline install runs nothing here at all, marker included.
-    test ! -e "$TEST_ROOT/tmp/nfqws2_install_type" || { echo 'an offline install must not write the host marker' >&2; exit 1; }
+    test ! -e "$TEST_ROOT/tmp/nfqws2_install_type" || { echo "an offline install ($mode) must not write the host marker" >&2; exit 1; }
   fi
-  test ! -s "$TEST_ROOT/stops"
-  if [ "$mode" = offline ]; then
-    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not move the host config' >&2; exit 1; }
-    test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" || { echo 'an offline install must not migrate the host config' >&2; exit 1; }
-    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run" || { echo 'an offline install must not remove the host snapshot' >&2; exit 1; }
-    grep -q 'CONFIG_VERSION=9' "$work/image/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not change the image' >&2; exit 1; }
+  test ! -s "$TEST_ROOT/stops" || { echo "an offline install ($mode) must not touch the host service" >&2; exit 1; }
+  if [ "$mode" != install ]; then
+    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo "an offline install ($mode) must not move the host config" >&2; exit 1; }
+    test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" || { echo "an offline install ($mode) must not migrate the host config" >&2; exit 1; }
+    test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run" || { echo "an offline install ($mode) must not remove the host snapshot" >&2; exit 1; }
+    grep -q 'CONFIG_VERSION=9' "$work/image/etc/nfqws2/nfqws2.conf" || { echo "an offline install ($mode) must not change the image" >&2; exit 1; }
   fi
 done
+
+# PKG_ROOT=/ is what opkg exports on every normal install and upgrade (dest root / in the
+# shipped opkg.conf, setenv("PKG_ROOT", pkg->dest->root_dir) in libopkg/pkg.c), so the guard
+# must not read it as an offline root: a gate on mere non-emptiness skips the migration, the
+# marker and postinst detection on the device, silently, on every install.
+reset_config
+printf 'NFQUEUE_NUM=300\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run"
+PKG_UPGRADE=1 PKG_ROOT=/ IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
+test "$(cat "$TEST_ROOT/tmp/nfqws2_install_type")" = install ||
+  { echo 'PKG_ROOT=/ must not take the offline path (marker)' >&2; exit 1; }
+test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" ||
+  { echo 'PKG_ROOT=/ must not take the offline path (migration)' >&2; exit 1; }
+test ! -e "$TEST_ROOT/etc/nfqws2/nfqws2.conf.run" ||
+  { echo 'PKG_ROOT=/ must not take the offline path (snapshot)' >&2; exit 1; }
 
 # A failed stop must abort before migrating the config.
 reset_config
@@ -109,6 +138,9 @@ PKG_UPGRADE=1 IPKG_INSTROOT= STOP_STATUS=7 sh "$work/preinst" 1.4.0 >/dev/null |
 test "$rc" -eq 7
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
 test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+
+
+make_init_stub
 
 # An absent old init script is harmless (e.g. a previously incomplete install).
 rm "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
@@ -187,7 +219,7 @@ check_postinst() {
   # IPKG_INSTROOT cleared, not merely unset: an OpenWrt SDK shell that runs the suite
   # exports it, and then postinst would take its offline path and every case below would
   # pass on a conf nothing touched.
-  out=$(env IPKG_INSTROOT= ROUTE_OUT="$2" GLOBAL_WAN="$3" $1 "$work/run" "$work/postinst" 2>&1)
+  out=$(env IPKG_INSTROOT= PKG_ROOT= ROUTE_OUT="$2" GLOBAL_WAN="$3" $1 "$work/run" "$work/postinst" 2>&1)
   conf | grep -q "$5" || { echo "$6 [$1]" >&2; exit 1; }
   if [ -n "${7:-}" ]; then
     case "$out" in
@@ -238,6 +270,13 @@ for interp in $INTERPS; do
     'IPV6_ENABLED=0' 'no global IPv6 must keep IPv6 off' 'Detected IPv6: 0'
 done
 
+# postinst half of the PKG_ROOT=/ control: opkg exports it on a live install, so detection
+# has to run with it set.
+fixture_conf eth3
+out=$(env IPKG_INSTROOT= PKG_ROOT=/ ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\n' GLOBAL_WAN= \
+  sh "$work/run" "$work/postinst" 2>&1)
+conf | grep -q 'ISP_INTERFACE="eth0"' || { echo "PKG_ROOT=/ must not take the offline path: $out" >&2; exit 1; }
+
 # An offline image install must leave the build host alone. postinst walks the same
 # absolute paths as preinst, and with no marker - preinst writes none when
 # IPKG_INSTROOT is set - its NFQWS_INSTALL_TYPE defaults to `install`, so it would stop
@@ -254,12 +293,24 @@ echo "\$1" >> "$TEST_ROOT/stops"
 EOF
 chmod +x "$TEST_ROOT/etc/init.d/S51nfqws2"
 : > "$TEST_ROOT/stops"
-env ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\n' IPKG_INSTROOT="$work/image" \
-  sh "$work/run" "$work/postinst" >"$work/offline" 2>&1
-test ! -s "$TEST_ROOT/stops" || { echo "an offline install must not stop or start the host service: $(cat "$TEST_ROOT/stops")" >&2; exit 1; }
-grep -q 'ISP_INTERFACE="ppp0"' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not detect the host interface' >&2; exit 1; }
-grep -q 'IPV6_ENABLED=0' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo 'an offline install must not touch IPV6_ENABLED' >&2; exit 1; }
-test ! -s "$work/offline" || { echo "an offline install must not report anything: $(cat "$work/offline")" >&2; exit 1; }
+# Both signals, because opkg sets only the second: `opkg --offline-root <dir>` and
+# `-o <dir>` never export IPKG_INSTROOT, they export PKG_ROOT. A guard on the first
+# alone leaves the host service stopped, the host WAN detected and the host conf
+# rewritten by an install that was aimed at an image.
+for sig in IPKG_INSTROOT PKG_ROOT; do
+  printf 'CONFIG_VERSION=1\nISP_INTERFACE="ppp0"\nIPV6_ENABLED=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+  : > "$TEST_ROOT/stops"
+  env ROUTE_OUT='default 1.1.1.1 0.0.0.0 UG 0 0 0 eth0\n' IPKG_INSTROOT= PKG_ROOT= "$sig"="$work/image" \
+    sh "$work/run" "$work/postinst" >"$work/offline" 2>&1
+  test ! -s "$TEST_ROOT/stops" || { echo "an offline install ($sig) must not stop or start the host service: $(cat "$TEST_ROOT/stops")" >&2; exit 1; }
+  grep -q 'ISP_INTERFACE="ppp0"' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo "an offline install ($sig) must not detect the host interface" >&2; exit 1; }
+  grep -q 'IPV6_ENABLED=0' "$TEST_ROOT/etc/nfqws2/nfqws2.conf" || { echo "an offline install ($sig) must not touch IPV6_ENABLED" >&2; exit 1; }
+  # A silent exit is worse than a loud one: the image ships a conf nothing detected
+  # and a service nothing started, and the only trace is a package that installed
+  # cleanly. The message has to name the root it saw, so a wrong value is diagnosable.
+  grep -q 'Offline install' "$work/offline" || { echo "an offline install ($sig) must say why it did nothing: $(cat "$work/offline")" >&2; exit 1; }
+  grep -q "$sig"="$work/image" "$work/offline" || { echo "the offline message must name the root ($sig): $(cat "$work/offline")" >&2; exit 1; }
+done
 
 # A marker preinst cannot write is worse than a failed preinst: postinst then treats
 # the upgrade as a fresh install and rewrites ISP_INTERFACE and IPV6_ENABLED over the

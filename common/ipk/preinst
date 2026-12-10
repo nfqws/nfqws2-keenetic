@@ -5,11 +5,20 @@ CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
 # Everything below acts on the installed system: the service, the config, the snapshot
-# and the marker postinst reads. With IPKG_INSTROOT set those absolute paths belong to
-# the build host and not to the image being assembled, so an offline install changes
-# nothing here. The migration then runs on the first upgrade on the device, where the
-# paths are the real ones.
-if [ -n "${IPKG_INSTROOT:-}" ]; then
+# and the marker postinst reads. With an offline root those absolute paths belong to the
+# build host and not to the image being assembled, so an offline install changes nothing
+# here. The migration then runs on the first upgrade on the device, where the paths are
+# the real ones.
+#
+# Two signals because neither manager sets both: the OpenWrt SDK exports IPKG_INSTROOT,
+# opkg never does - not for --offline-root, not for -o - and exports PKG_ROOT instead,
+# which is "/" on a normal install. apk exports neither, because it chroots its hooks.
+#
+# What the second signal actually buys: opkg runs no maintainer script at all under
+# offline_root unless --force-postinstall (pkg_run_script returns before the setenv), so
+# PKG_ROOT matters for that flag and for a dest whose root is not "/". Both install
+# against the host without it.
+if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
   exit 0
 fi
 

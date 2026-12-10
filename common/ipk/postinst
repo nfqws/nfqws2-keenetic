@@ -5,14 +5,27 @@ INIT_SCRIPT="/opt/etc/init.d/S51nfqws2"
 INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 BINFILE="/opt/usr/bin/nfqws2"
 
-# The same guard as in preinst, for the same paths: with IPKG_INSTROOT set everything
+# The same guard as in preinst, for the same paths: with an offline root everything
 # below acts on the build host and not on the image being assembled, so an offline
 # install must not stop or start a service, detect the host's WAN or rewrite the host's
 # conf. It has to be an early exit and not a wrapper around the block: where the OpenWrt
 # build system installs this script as postinst-pkg, functions.sh sources it in a
 # subshell and the init.d enable loop that follows still has to run, and the apk build
 # inlines it as the last thing in post-install.
-if [ -n "${IPKG_INSTROOT:-}" ]; then
+#
+# Two signals, because neither packaging system sets both. The OpenWrt SDK exports
+# IPKG_INSTROOT while it assembles an image; apk never sets it, because it runs its hooks
+# in a chroot where the paths are the real ones. opkg never sets IPKG_INSTROOT either, not
+# even for --offline-root or -o, and exports PKG_ROOT instead: the destination root of the
+# package being installed, "/" on a normal install and the offline root otherwise. The
+# unset guard keeps apk, which exports neither, off this path.
+#
+# The second signal's payload is narrow: opkg runs no maintainer script at all under
+# offline_root unless --force-postinstall, so it pays for that flag and for a dest whose
+# root is not "/". "/" itself has to stay a live install, which is why the comparison is
+# against "/" and not merely against empty.
+if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
+  echo "Offline install (IPKG_INSTROOT=${IPKG_INSTROOT:-} PKG_ROOT=${PKG_ROOT:-}): no service call, no interface detection, no binary selection"
   exit 0
 fi
 
