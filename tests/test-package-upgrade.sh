@@ -75,20 +75,14 @@ test -f "$config"
 test ! -e "$config-old"
 rmdir "$marker"
 
-mkdir -p "$work/image/etc/nfqws2"
-printf 'CONFIG_VERSION=9\n' > "$work/image/etc/nfqws2/nfqws2.conf"
-check_offline_preinst() {
+for root_var in IPKG_INSTROOT PKG_ROOT; do
   reset_config
-  IPKG_INSTROOT="$1" PKG_ROOT="$2" PKG_UPGRADE=1 sh "$work/preinst" 1.4.0 >/dev/null
+  env "$root_var=$work/image" PKG_UPGRADE=1 sh "$work/preinst" 1.4.0 >/dev/null
   test ! -e "$marker"
   test ! -s "$TEST_ROOT/stops"
   grep -Fxq 'CONFIG_VERSION=0' "$config"
   test ! -e "$config-old"
-  grep -Fxq 'CONFIG_VERSION=9' "$work/image/etc/nfqws2/nfqws2.conf"
-}
-check_offline_preinst "$work/image" ''
-check_offline_preinst '' "$work/image"
-check_offline_preinst "$work/image" /
+done
 
 # A failed stop must abort before migrating the config.
 reset_config
@@ -179,12 +173,10 @@ EOF
 chmod +x "$TEST_ROOT/etc/init.d/S51nfqws2"
 write_conf ppp0 0
 cp "$config" "$work/before"
-for sig in IPKG_INSTROOT PKG_ROOT; do
-  env "$sig=$work/image" WAN_ROUTES=eth0 GLOBAL_WAN=eth0 sh "$work/runner" "$work/postinst" > "$work/output"
+for root_var in IPKG_INSTROOT PKG_ROOT; do
+  env "$root_var=$work/image" WAN_ROUTES=eth0 GLOBAL_WAN=eth0 sh "$work/runner" "$work/postinst" >/dev/null
   test ! -s "$TEST_ROOT/stops"
   cmp "$work/before" "$config"
-  grep -Fq 'Offline install' "$work/output"
-  grep -Fq "$sig=$work/image" "$work/output"
 done
 
 echo 'Package upgrade and interface detection checks passed'

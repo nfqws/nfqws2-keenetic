@@ -29,15 +29,14 @@ start_func() {
 
 isp_interface_func() {
   # Keep distinct interfaces in route order.
-  local IFACE SEEN= OUT=
+  local IFACE IFACES=
   for IFACE in $(route | grep '^default' | grep -o '[^ ]*$'); do
-    case " $SEEN " in
+    case " $IFACES " in
       *" $IFACE "*) continue ;;
     esac
-    SEEN="$SEEN $IFACE"
-    OUT="$OUT$IFACE "
+    IFACES="$IFACES $IFACE"
   done
-  printf '%s\n' "${OUT% }"
+  printf '%s\n' "${IFACES# }"
 }
 
 ipv6_enabled_func() {
