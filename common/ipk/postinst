@@ -4,6 +4,13 @@ CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
 INIT_SCRIPT="/opt/etc/init.d/S51nfqws2"
 INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
 BINFILE="/opt/usr/bin/nfqws2"
+# Which build produced this script: entware (the default, the sources are
+# Entware-first) or openwrt. Set by packages.mk _scripts.
+PKG_LAYOUT=entware
+# apk keeps its live database here and opkg has no such path. It is the only clue at
+# run time that separates the two OpenWrt formats, because the OpenWrt build system
+# puts the same control scripts into both of them.
+APK_DB="/lib/apk/db/installed"
 
 stop_func() {
   if [ -f "$INIT_SCRIPT" ]; then
@@ -19,6 +26,32 @@ start_func() {
   elif [ -f "$INIT_SCRIPT_OWRT" ]; then
     $INIT_SCRIPT_OWRT start
   fi
+}
+
+service_is_live() {
+  # IPKG_INSTROOT is the target root of an offline install in both packaging systems
+  # (opkg --offline-root / --add-dest, apk --root). Running the init scripts of the
+  # machine that performs the install configures a service that is not being changed,
+  # and on a build host it would touch a daemon belonging to something else.
+  [ -z "${IPKG_INSTROOT:-}" ]
+}
+
+service_starts_here() {
+  # Entware opkg runs this script on its own, so the start here is the only one.
+  [ "$PKG_LAYOUT" = "entware" ] && return 0
+  # OpenWrt wraps this file into functions.sh default_postinst, and the two formats
+  # order it the opposite way:
+  #  - IPK: the generated postinst calls default_postinst, which sources this file and
+  #    only then runs enable + start for every /etc/init.d entry in the package list.
+  #    The daemon is up when the wrapper returns, so a start here would be a second
+  #    one, and default_prerm has already stopped the old daemon before the files were
+  #    replaced.
+  #  - APK: post-install runs default_postinst first and inlines this file after it.
+  #    That start happens before install_binary_func puts $BINFILE in place for the
+  #    multiarch package, so the start that matters is the one here.
+  # https://github.com/openwrt/openwrt/blob/openwrt-24.10/package/base-files/files/lib/functions.sh#L385-L401
+  # https://github.com/openwrt/openwrt/blob/main/include/package-pack.mk#L538-L550
+  [ -e "$APK_DB" ]
 }
 
 isp_interface_func() {
@@ -103,8 +136,10 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop entware service
-if [ -f "$INIT_SCRIPT" ]; then
+# Stop before touching files the daemon runs from. The old gate was
+# `[ -f "$INIT_SCRIPT" ]`, the Entware path, which no OpenWrt install has, so neither
+# the stop nor the start below ever ran there.
+if service_is_live; then
   stop_func
 fi
 
@@ -116,8 +151,8 @@ fi
 # Install configuration
 install_config_func
 
-# Start entware service
-if [ -f "$INIT_SCRIPT" ]; then
+# Start the service where nobody else does
+if service_is_live && service_starts_here; then
   start_func
 fi
 

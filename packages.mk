@@ -47,6 +47,7 @@ _scripts:
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/postinst; \
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/prerm; \
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/postrm; \
+		sed -i -E "s#^PKG_LAYOUT=.*#PKG_LAYOUT=openwrt#" out/$(BUILD_DIR)/control/postinst; \
 	fi
 
 _binary:
