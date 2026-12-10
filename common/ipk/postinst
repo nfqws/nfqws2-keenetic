@@ -27,11 +27,6 @@ isp_interface_func() {
 
 ipv6_enabled_func() {
   # $1 - interface, e.g. eth3
-  # `return $(...)` cannot carry a status: the substitution expands to the command's
-  # stdout, which is empty here, so bare `return` falls back to whatever the shell
-  # calls the last command and the polarity becomes shell dependent (inverted under
-  # bash, accidentally correct under dash and busybox ash). grep is the last command,
-  # so its status is the return value: 0 = has a global IPv6 address.
   ip -f inet6 addr show dev "$1" 2>/dev/null | grep -q "scope global"
 }
 
@@ -86,10 +81,6 @@ install_binary_func() {
 
   if [ -z "$ARCH" ]; then
     ARCH=$(uname -m | grep -oE 'mips|mipsel|mips64|aarch64|armv7|i386|i686|x86_64')
-    # `=` not `==`: POSIX test rejects `==`, and dash fails the comparison closed,
-    # which skips the remap below. mips and mipsel share the soft-float ABI (the CI
-    # matrix builds both as muslsf); the difference is byte order, and MediaTek is
-    # little-endian, so it has to get the mipsel binary.
     if [ "$ARCH" = "mips" ]; then
       if grep -qE 'system type.*MediaTek' /proc/cpuinfo; then
         ARCH="mipsel"

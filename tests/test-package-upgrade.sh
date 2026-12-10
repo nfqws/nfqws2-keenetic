@@ -62,26 +62,17 @@ reset_config
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test ! -s "$TEST_ROOT/stops"
 
-# The two shell fixes in common/ipk, run under every interpreter the target boxes have.
-# postinst goes to the interpreter itself, not to the `sh` of this test: the polarity of
-# `return $(...)` and the `[ x == y ]` syntax are interpreter dependent, so checking
-# them with the outer shell says nothing about what the package script will do.
 mkdir -p "$TEST_ROOT/usr/bin" "$TEST_ROOT/tmp/nfqws2_binary"
 sed 's#/opt/#/#g' "$repo/common/ipk/postinst" |
   sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
       -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
       -e "s#\"/usr/#\"$TEST_ROOT/usr/#g" > "$work/postinst"
 
-# Stubs as shell functions, sourced into the same interpreter as postinst: busybox ash
-# has `ip`, `route` and `uname` as applets, and an applet beats a PATH entry, so
-# executables in a prefixed bin/ would be silently ignored there.
+# Shell functions override the built-in BusyBox applets during the test.
 cat > "$work/runner" <<'EOF'
 #!/bin/sh
 route() { printf 'default via 192.0.2.1 dev eth3\n'; }
-# Answers per requested device: the global address is on $GLOBAL_WAN only.
 ip() {
-  # The device is the argument after `dev`. `${*##*dev }` is not an option: bash applies
-  # the pattern to each positional parameter, dash to the joined string.
   dev=
   prev=
   for arg in "$@"; do
@@ -94,7 +85,6 @@ ip() {
     printf 'inet6 fe80::1/64 scope link\n'
   fi
 }
-# The multiarch package picks by `uname -m` when no opkg/apk config reveals the arch.
 uname() { printf 'i686\n'; }
 . "$1"
 EOF
@@ -103,9 +93,6 @@ printf 'x86 binary\n' > "$TEST_ROOT/tmp/nfqws2_binary/nfqws2-x86"
 for interp in sh bash dash; do
   command -v "$interp" >/dev/null 2>&1 || continue
 
-  # ipv6_enabled_func: grep status, not `return $(...)`, which expands to empty stdout
-  # and falls back to the last command's status with shell dependent polarity (inverted
-  # under bash).
   for want in 1 0; do
     printf 'CONFIG_VERSION=1\nISP_INTERFACE="eth3"\nIPV6_ENABLED=0\n' > \
       "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
@@ -119,8 +106,6 @@ for interp in sh bash dash; do
     }
   done
 
-  # Dash rejects `==` in test, which used to skip the i686 to x86 remap.
-  # install_binary_func removes the staging directory, so every leg stages its own.
   rm -f "$TEST_ROOT/usr/bin/nfqws2"
   mkdir -p "$TEST_ROOT/tmp/nfqws2_binary"
   printf 'x86 binary\n' > "$TEST_ROOT/tmp/nfqws2_binary/nfqws2-x86"
