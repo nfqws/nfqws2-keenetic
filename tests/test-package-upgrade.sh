@@ -119,8 +119,7 @@ for interp in sh bash dash; do
     }
   done
 
-  # `[ "$ARCH" == "i686" ]` is a syntax error under dash and busybox ash: the elif fails,
-  # ARCH stays i686, and postinst copies a binary the package does not ship.
+  # Dash rejects `==` in test, which used to skip the i686 to x86 remap.
   # install_binary_func removes the staging directory, so every leg stages its own.
   rm -f "$TEST_ROOT/usr/bin/nfqws2"
   mkdir -p "$TEST_ROOT/tmp/nfqws2_binary"
