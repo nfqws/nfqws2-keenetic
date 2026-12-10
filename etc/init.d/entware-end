@@ -23,8 +23,7 @@ start() {
     return 1
   fi
 
-  firewall_iptables
-  firewall_ip6tables
+  firewall_start
   system_config
 
   echo 'Started NFQWS2 service'
@@ -35,6 +34,7 @@ stop() {
 
   if ! is_running; then
     echo 'Service NFQWS2 is not running' >&2
+    remove_running_config
     return 1
   fi
 

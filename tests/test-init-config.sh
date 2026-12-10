@@ -47,10 +47,11 @@ echo 'TCP_PORTS=80' > "$CONFFILE.run"
 . "$repo/etc/init.d/common"
 test "$TCP_PORTS" = 443
 ndmc_cli() { :; }
-ISP_INTERFACE='wan ppp+'
+expected_iface="wan'1 ppp+ \"\$(touch '$work/expanded')\" \\$"
+ISP_INTERFACE="$expected_iface"
 IPV6_ENABLED=1
 UDP_PORTS=
-POLICY_NAME='Test policy'
+POLICY_NAME='Office "West'
 POLICY_EXCLUDE=0
 NFQUEUE_NUM=300
 # Match the read permissions of a regular file under the caller's umask.
@@ -77,12 +78,13 @@ unset ISP_INTERFACE POLICY_NAME UDP_PORTS
 . "$repo/etc/init.d/common"
 _firewall_start() {
   test "$TCP_PORTS" = 443
-  test "$ISP_INTERFACE" = 'wan ppp+'
-  test "$POLICY_NAME" = 'Test policy'
+  test "$ISP_INTERFACE" = "$expected_iface"
+  test -z "${POLICY_NAME+x}"
   test -z "$UDP_PORTS"
 }
 firewall_iptables
 firewall_ip6tables
+test ! -e "$work/expanded"
 test "$TCP_PORTS" = 8443
 # restart must pick up edits saved while stop was removing firewall rules.
 echo 'TCP_PORTS=9443' > "$CONFFILE"

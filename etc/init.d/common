@@ -105,6 +105,17 @@ ndmc_cli() {
   LD_LIBRARY_PATH="$SYSTEM_LD_LIBRARY_PATH" /bin/ndmc -c "$@"
 }
 
+# Quote values for sh, escaping each embedded apostrophe outside the quotes.
+write_setting() {
+  local value="$2"
+  printf "%s='" "$1" || return 1
+  while [ "${value#*\'}" != "$value" ]; do
+    printf '%s' "${value%%\'*}" "'\\''" || return 1
+    value=${value#*\'}
+  done
+  printf "%s'\n" "$value"
+}
+
 create_running_config() {
   local MARK=$(ndmc_cli show ip policy 2>&1 | grep -i "description = $POLICY_NAME:" -A 1 | grep 'mark:' | grep -o '[^ ]*$' | head -n 1)
   if [ -n "$MARK" ]; then
@@ -122,15 +133,15 @@ create_running_config() {
   # umask and keeps the snapshot writable only by its owner.
   local tmp
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
-  printf '%s\n' \
-    "ISP_INTERFACE=\"$ISP_INTERFACE\"" \
-    "IPV6_ENABLED=$IPV6_ENABLED" \
-    "TCP_PORTS=$TCP_PORTS" \
-    "UDP_PORTS=$UDP_PORTS" \
-    "POLICY_NAME=\"$POLICY_NAME\"" \
-    "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
-    "POLICY_MARK=\"$POLICY_MARK\"" \
-    "NFQUEUE_NUM=$NFQUEUE_NUM" > "$tmp" &&
+  {
+    write_setting ISP_INTERFACE "$ISP_INTERFACE" &&
+    write_setting IPV6_ENABLED "$IPV6_ENABLED" &&
+    write_setting TCP_PORTS "$TCP_PORTS" &&
+    write_setting UDP_PORTS "$UDP_PORTS" &&
+    write_setting POLICY_EXCLUDE "$POLICY_EXCLUDE" &&
+    write_setting POLICY_MARK "$POLICY_MARK" &&
+    write_setting NFQUEUE_NUM "$NFQUEUE_NUM"
+  } > "$tmp" &&
     chmod +r "$tmp" &&
     mv -f "$tmp" "$RUNFILE" || {
     rm -f "$tmp"
@@ -411,8 +422,30 @@ _firewall_stop() {
   fi
 }
 
-# Keep the snapshot local to firewall operations. In particular, restart
-# runs stop and start in the same shell and must start with the current config.
+ipv6_enabled() {
+  [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne 0 ]
+}
+
+# OpenWrt reload can call start without stop after IPv6 has been disabled.
+remove_ipv6_rules() {
+  if ipv6_enabled ||
+     ip6tables -w -t mangle -S "$IPT_GROUP_POST" >/dev/null 2>&1 ||
+     ip6tables -w -t mangle -S "$IPT_GROUP_PRE" >/dev/null 2>&1; then
+    _firewall_stop ip6tables
+  fi
+}
+
+firewall_start() {
+  _firewall_start iptables
+  if ipv6_enabled; then
+    _firewall_start ip6tables
+  else
+    remove_ipv6_rules
+  fi
+}
+
+# Keep the snapshot local to firewall commands. Restart uses the same shell
+# for stop and start.
 firewall_iptables() (
   load_running_config
   _firewall_start iptables
@@ -420,20 +453,16 @@ firewall_iptables() (
 
 firewall_ip6tables() (
   load_running_config
-  if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
-    return
+  if ipv6_enabled; then
+    _firewall_start ip6tables
   fi
-
-  _firewall_start ip6tables
 )
 
 firewall_stop() (
   load_running_config
   _firewall_stop iptables
 
-  if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne "0" ]; then
-    _firewall_stop ip6tables
-  fi
+  remove_ipv6_rules
 )
 
 system_config() {
