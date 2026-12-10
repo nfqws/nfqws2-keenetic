@@ -9,12 +9,9 @@ IPT_GROUP_POST="nfqws_post"
 IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
-# status only needs the pidfile and /proc. The snapshot is root-only.
-if [ "${SERVICE_ACTION:-}" != status ]; then
-  . "$CONFFILE"
-  if [ -f "${RUNFILE:-}" ]; then
-    . "$RUNFILE"
-  fi
+. "$CONFFILE"
+if [ -f "${RUNFILE:-}" ]; then
+  . "$RUNFILE"
 fi
 
 is_running() {
@@ -118,7 +115,8 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  # Firewall hooks can read the snapshot while the service starts.
+  # Publish atomically. With no explicit who, chmod +r respects the caller's
+  # umask and keeps the snapshot writable only by its owner.
   local tmp
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
   printf '%s\n' \
@@ -129,7 +127,9 @@ create_running_config() {
     "POLICY_NAME=\"$POLICY_NAME\"" \
     "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
     "POLICY_MARK=\"$POLICY_MARK\"" \
-    "NFQUEUE_NUM=$NFQUEUE_NUM" > "$tmp" && mv -f "$tmp" "$RUNFILE" || {
+    "NFQUEUE_NUM=$NFQUEUE_NUM" > "$tmp" &&
+    chmod +r "$tmp" &&
+    mv -f "$tmp" "$RUNFILE" || {
     rm -f "$tmp"
     return 1
   }

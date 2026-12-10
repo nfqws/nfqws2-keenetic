@@ -53,7 +53,17 @@ UDP_PORTS=
 POLICY_NAME='Test policy'
 POLICY_EXCLUDE=0
 NFQUEUE_NUM=300
-create_running_config
+# Match the read permissions of a regular file under the caller's umask.
+# Only the owner may write a snapshot sourced by the init script.
+for mask in 022 027 077 002; do
+  (umask "$mask"; create_running_config)
+  case "$mask" in
+    022|002) expected=rw-r--r-- ;;
+    027) expected=rw-r----- ;;
+    077) expected=rw------- ;;
+  esac
+  test "$(ls -l "$RUNFILE" | cut -c2-10)" = "$expected"
+done
 test ! -e "$CONFFILE.run"
 # A failed replacement must leave the previous snapshot readable.
 if (mv() { return 1; }; TCP_PORTS=80; create_running_config); then
@@ -73,19 +83,3 @@ remove_running_config
 test ! -e "$RUNFILE"
 test "$TCP_PORTS" = 8443
 printf '%s\n' 'Running config checks passed'
-
-# A non-root status check cannot source the private snapshot. Fail on any read,
-# even when the test itself runs as root.
-echo 'exit 1' > "$CONFFILE"
-echo 'exit 1' > "$RUNFILE"
-chmod 600 "$RUNFILE"
-(
-  set -- status
-  . "$repo/etc/init.d/entware-start"
-  CONFFILE="$work/config"
-  RUNFILE="$work/run/nfqws2.conf.run"
-  PIDFILE="$work/missing.pid"
-  . "$repo/etc/init.d/common"
-  . "$repo/etc/init.d/entware-end"
-) > "$work/status"
-grep -qx 'Service NFQWS2 is stopped' "$work/status"
