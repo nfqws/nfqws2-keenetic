@@ -54,7 +54,7 @@ case "$1" in
     status_service
     ;;
   restart)
-    stop
+    stop || . "$CONFFILE"
     start
     ;;
   firewall_iptables)

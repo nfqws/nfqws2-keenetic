@@ -49,11 +49,17 @@ test "$(ls -l "$RUNFILE" | cut -c2-10)" = rw-r--r--
 (umask 077; create_running_config)
 test "$(ls -l "$RUNFILE" | cut -c2-10)" = rw-------
 echo 'TCP_PORTS=8443' > "$CONFFILE"
-unset ISP_INTERFACE POLICY_NAME
+ISP_INTERFACE=wan2 POLICY_NAME=updated
+# A failed launch left port 443 in the snapshot; startup must see the edit.
 . "$repo/etc/init.d/common"
-test "$TCP_PORTS" = 443
-test "$ISP_INTERFACE" = "wan'1 ppp+"
-test "$POLICY_NAME" = "Office's West"
+test "$TCP_PORTS" = 8443
+_firewall_start() { printf '%s\n' "$TCP_PORTS|$ISP_INTERFACE|$POLICY_NAME"; }
+test "$(firewall_iptables)" = "443|wan'1 ppp+|Office's West"
+_firewall_stop() { printf '%s\n' "$1 $TCP_PORTS"; }
+IPV6_ENABLED=0
+test "$(firewall_stop)" = 'iptables 443
+ip6tables 443'
+test "$TCP_PORTS" = 8443
 cp "$RUNFILE" "$work/before"
 if (mv() { return 1; }; TCP_PORTS=80; create_running_config); then exit 1; fi
 cmp "$work/before" "$RUNFILE"

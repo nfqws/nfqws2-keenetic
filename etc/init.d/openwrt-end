@@ -13,6 +13,8 @@ extra_command "firewall_stop" "Unload firewall rules"
 extra_command "kernel_modules" "Load kernel modules"
 
 start_service() {
+  # procd also calls start_service on reload of a running instance.
+  if is_running; then load_running_config; fi
   validate_config || return 1
   create_running_config || return 1
   kernel_modules

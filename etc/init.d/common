@@ -10,9 +10,12 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
-if [ -f "${RUNFILE:-}" ]; then
-  . "$RUNFILE"
-fi
+
+load_running_config() {
+  if [ -f "${RUNFILE:-}" ]; then
+    . "$RUNFILE"
+  fi
+}
 
 is_running() {
   if [ ! -f "$PIDFILE" ]; then
@@ -406,25 +409,28 @@ _firewall_stop() {
   fi
 }
 
-firewall_iptables() {
+firewall_iptables() (
+  load_running_config
   _firewall_start iptables
-}
+)
 
-firewall_ip6tables() {
+firewall_ip6tables() (
+  load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
     return
   fi
 
   _firewall_start ip6tables
-}
+)
 
-firewall_stop() {
+firewall_stop() (
+  load_running_config
   _firewall_stop iptables
 
   if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne "0" ]; then
     _firewall_stop ip6tables
   fi
-}
+)
 
 system_config() {
   sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null 2>&1
