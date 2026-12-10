@@ -23,6 +23,11 @@ ip6tables() { echo "ip6tables $*" >> "$work/rules"; [ "$4" != -C ]; }
 procd_open_instance() { :; }
 procd_close_instance() { :; }
 procd_set_param() { echo "$*" >> "$work/procd"; }
+# Reload the firewall just before the daemon receives SIGTERM.
+kill() {
+  firewall_iptables >/dev/null
+  command kill "$@"
+}
 fake_daemon() { echo "$*" > "$work/daemon-args"; return 1; }
 STUBS
 
@@ -61,11 +66,23 @@ cmp "$work/before" "$snapshot"
 test ! -s "$work/rules"
 
 TEST_DAEMON="$daemon_argv0" sh "$work/entware" stop >/dev/null
+grep -q -- '--queue-num 300 ' "$work/rules"
 test ! -e "$snapshot"
 test ! -e "$work/run/pid"
 kill "$live" 2>/dev/null || :
 wait "$live" 2>/dev/null || :
 live=
+
+# With no daemon, stop clears the snapshot and reports that the service was down.
+cp "$work/before" "$snapshot"
+rc=0
+sh "$work/entware" stop > "$work/out" 2>&1 || rc=$?
+test "$rc" -eq 1
+grep -Fq 'Service NFQWS2 is not running' "$work/out"
+test ! -e "$snapshot"
+: > "$work/rules"
+sh "$work/entware" firewall_iptables >/dev/null
+grep -q -- '--queue-num 301 ' "$work/rules"
 
 # After a crash, restart must pass the edited queue to the daemon.
 cp "$work/before" "$snapshot"
