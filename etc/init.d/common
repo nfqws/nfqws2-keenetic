@@ -135,14 +135,26 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  echo "ISP_INTERFACE=\"$ISP_INTERFACE\"" > "$CONFFILE.run"
-  echo "IPV6_ENABLED=$IPV6_ENABLED" >> "$CONFFILE.run"
-  echo "TCP_PORTS=$TCP_PORTS" >> "$CONFFILE.run"
-  echo "UDP_PORTS=$UDP_PORTS" >> "$CONFFILE.run"
-  echo "POLICY_NAME=\"$POLICY_NAME\"" >> "$CONFFILE.run"
-  echo "POLICY_EXCLUDE=$POLICY_EXCLUDE" >> "$CONFFILE.run"
-  echo "POLICY_MARK=\"$POLICY_MARK\"" >> "$CONFFILE.run"
-  echo "NFQUEUE_NUM=$NFQUEUE_NUM" >> "$CONFFILE.run"
+  # The whole snapshot is written to a temporary file in the same directory and renamed
+  # at the end: the ndm hook sources the snapshot at any moment, so it must never see a
+  # half written one, and a rename cannot leave one. The status is the caller's
+  # business, see the callers in entware-end and openwrt-end. An `A && B || C` tail
+  # would report C's status, so the failure path is spelled out.
+  {
+    echo "ISP_INTERFACE=\"$ISP_INTERFACE\""
+    echo "IPV6_ENABLED=$IPV6_ENABLED"
+    echo "TCP_PORTS=$TCP_PORTS"
+    echo "UDP_PORTS=$UDP_PORTS"
+    echo "POLICY_NAME=\"$POLICY_NAME\""
+    echo "POLICY_EXCLUDE=$POLICY_EXCLUDE"
+    echo "POLICY_MARK=\"$POLICY_MARK\""
+    echo "NFQUEUE_NUM=$NFQUEUE_NUM"
+  } > "$CONFFILE.run.tmp"
+  if mv -f "$CONFFILE.run.tmp" "$CONFFILE.run"; then
+    return 0
+  fi
+  rm -f "$CONFFILE.run.tmp"
+  return 1
 }
 
 remove_running_config() {
@@ -421,6 +433,12 @@ firewall_iptables() {
 firewall_ip6tables() {
   load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
+    # Nothing to install, and the chains of a previous run with IPv6 on have to go: a
+    # crash leaves both the snapshot and the rules behind, and a direct `start` without
+    # `stop` is the usual recovery, so nfqws_pre would stay hooked into INPUT/FORWARD
+    # queueing IPv6 to a queue nobody listens on. _firewall_stop swallows every error,
+    # so removing chains that were never installed costs nothing.
+    _firewall_stop ip6tables
     return
   fi
 
@@ -428,7 +446,12 @@ firewall_ip6tables() {
 }
 
 firewall_stop() {
-  load_running_config
+  # No load_running_config here, unlike the two installers: _firewall_stop deletes the
+  # chains by fixed name and reads no field of the snapshot, and sourcing it here leaks
+  # the crashed run's values into the shell that Entware's `restart` uses for the
+  # `start` that follows. The daemon then came up on the snapshot's NFQUEUE_NUM, and
+  # create_running_config wrote that stale value back, so an edited conf was ignored
+  # forever after one crash.
   _firewall_stop iptables
 
   # No IPV6_ENABLED guard here, unlike firewall_ip6tables: the flag can change

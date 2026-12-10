@@ -14,7 +14,12 @@ extra_command "kernel_modules" "Load kernel modules"
 
 start_service() {
   validate_config || return 1
-  create_running_config
+  # Same order as Entware: no snapshot, no start. The instance is configured after
+  # this, so returning here leaves procd with nothing to spawn.
+  if ! create_running_config; then
+    echo 'Cannot write the running config snapshot, service not started' >&2
+    return 1
+  fi
   kernel_modules
 
   procd_open_instance

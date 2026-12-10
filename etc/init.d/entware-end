@@ -5,7 +5,13 @@ start() {
   fi
 
   validate_config || return 1
-  create_running_config
+  # Before the daemon, not after: firewall_iptables reads the snapshot, so a snapshot
+  # that could not be replaced keeps the rules on the queue of the previous run while
+  # the daemon starts on the conf's. Read-only Entware volume, full storage.
+  if ! create_running_config; then
+    echo 'Cannot write the running config snapshot, service not started' >&2
+    return 1
+  fi
   kernel_modules
 
   if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args); then
