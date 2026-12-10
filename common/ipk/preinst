@@ -6,7 +6,18 @@ LISTFILE="/opt/etc/nfqws2/lists/user.list"
 
 # APK upgrades do not run prerm. Stop before replacing files or migrating config.
 INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
-if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -z "${IPKG_INSTROOT:-}" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
+
+# An offline install must leave this machine alone, and every path below is absolute:
+# without this the build host's service is stopped, its conf migrated and its marker
+# written. postinst exits at the same point, so a stop here would not be undone by a start
+# there. Two signals because neither manager sets both: the SDK exports IPKG_INSTROOT, opkg
+# never does - not for --offline-root, not for -o - and exports PKG_ROOT instead, which is
+# "/" on a normal install. apk exports neither, because it chroots its hooks.
+if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
+  exit 0
+fi
+
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
   "$INIT_SCRIPT_OWRT" stop || exit $?
 fi
 

@@ -27,7 +27,7 @@ chmod +x "$TEST_ROOT/etc/init.d/nfqws2-keenetic"
 
 reset_config() {
   printf 'CONFIG_VERSION=0\n' > "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
-  rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
+  rm -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" "$TEST_ROOT/tmp/nfqws2_install_type"
   : > "$TEST_ROOT/stops"
 }
 
@@ -37,15 +37,28 @@ PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test "$(cat "$TEST_ROOT/stops")" = stop
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
 
-# Fresh installs and offline image installation must not stop a live service.
-for mode in install offline; do
+# Fresh installs and offline image installation must not stop a live service. An offline
+# install must not touch this machine at all: no stop, no marker, no migration, because
+# postinst exits at the same point and would not undo a stop with a start. The two offline
+# modes are the two signals: the SDK exports IPKG_INSTROOT, opkg never does and exports
+# PKG_ROOT instead, which is "/" on a normal install and the offline root otherwise.
+for mode in install offline offline-root; do
   reset_config
+  case "$mode" in
+    install)
+      env PKG_UPGRADE=0 IPKG_INSTROOT= PKG_ROOT= sh "$work/preinst" install >/dev/null ;;
+    offline)
+      env PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" PKG_ROOT= sh "$work/preinst" 1.4.0 >/dev/null ;;
+    offline-root)
+      env PKG_UPGRADE=1 IPKG_INSTROOT= PKG_ROOT=/mnt/usb sh "$work/preinst" 1.4.0 >/dev/null ;;
+  esac
+  test ! -s "$TEST_ROOT/stops" || { echo "$mode stopped the live service" >&2; exit 1; }
   if [ "$mode" = install ]; then
-    PKG_UPGRADE=0 IPKG_INSTROOT= sh "$work/preinst" install >/dev/null
+    test -f "$TEST_ROOT/tmp/nfqws2_install_type" || { echo "$mode wrote no marker" >&2; exit 1; }
   else
-    PKG_UPGRADE=1 IPKG_INSTROOT="$work/image" sh "$work/preinst" 1.4.0 >/dev/null
+    test ! -e "$TEST_ROOT/tmp/nfqws2_install_type" || { echo "$mode wrote the host marker" >&2; exit 1; }
+    test ! -e "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old" || { echo "$mode migrated the host conf" >&2; exit 1; }
   fi
-  test ! -s "$TEST_ROOT/stops"
 done
 
 # A failed stop must abort before migrating the config.

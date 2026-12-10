@@ -12,6 +12,26 @@ PKG_LAYOUT=entware
 # puts the same control scripts into both of them.
 APK_DB="/lib/apk/db/installed"
 
+# An offline install has nothing to do here, and nothing it could do correctly:
+#  - the service is not this machine's, so neither a stop nor a start;
+#  - `route` and `ip` answer for the build host, and the result would land in the image's
+#    conf, shipping a dead ISP_INTERFACE to the device;
+#  - the multiarch binary cannot be picked, the architecture that matters is the target's
+#    and not the host's, and it cannot be deferred to the first start either: on OpenWrt
+#    /tmp is a tmpfs, so the staging files of an image are shadowed at boot.
+# Two signals, because neither packaging system sets both. The OpenWrt SDK exports
+# IPKG_INSTROOT while it assembles an image; apk never sets it, because it runs its hooks in
+# a chroot where the paths are the real ones. opkg never sets IPKG_INSTROOT either, not even
+# for --offline-root or -o, and exports PKG_ROOT instead: the destination root of the package
+# being installed, "/" on a normal install and the offline root otherwise. The unset guard
+# keeps apk, which exports neither, off this path. The image keeps the packaged conf and its
+# staging directory: the package has to be installed on the device for the binary to be
+# selected.
+if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "/" ]; }; then
+  echo "Offline install (IPKG_INSTROOT=${IPKG_INSTROOT:-} PKG_ROOT=${PKG_ROOT:-}): no service call, no interface detection, no binary selection"
+  exit 0
+fi
+
 stop_func() {
   if [ -f "$INIT_SCRIPT" ]; then
     $INIT_SCRIPT stop
@@ -28,14 +48,6 @@ start_func() {
   fi
 }
 
-service_is_live() {
-  # IPKG_INSTROOT is the target root of an offline install in both packaging systems
-  # (opkg --offline-root / --add-dest, apk --root). Running the init scripts of the
-  # machine that performs the install configures a service that is not being changed,
-  # and on a build host it would touch a daemon belonging to something else.
-  [ -z "${IPKG_INSTROOT:-}" ]
-}
-
 service_starts_here() {
   # Entware opkg runs this script on its own, so the start here is the only one.
   [ "$PKG_LAYOUT" = "entware" ] && return 0
@@ -49,9 +61,49 @@ service_starts_here() {
   #  - APK: post-install runs default_postinst first and inlines this file after it.
   #    That start happens before install_binary_func puts $BINFILE in place for the
   #    multiarch package, so the start that matters is the one here.
+  #
+  # opkg exports PKG_ROOT for every maintainer script it runs, so a set PKG_ROOT means opkg
+  # is the manager and neither apk check below can apply. It has to come first: the database
+  # path says what is on the filesystem, not who is executing the script, so an IPK install
+  # on a system that still carries an apk database started the service twice.
+  [ -n "${PKG_ROOT:-}" ] && return 1
+  #
+  # apk names the hook it is running in APK_SCRIPT, and that is the only positive
+  # confirmation that apk is the manager. The database path is not: it stays as the fallback
+  # because apk-tools only began exporting APK_SCRIPT recently: 2.12.7 through 2.16.4
+  # run their hooks with a fixed PATH-only environment, and without the fallback those
+  # installs would never start. A leftover database therefore still reads as apk on
+  # those versions; there is no run time signal that separates the two formats there.
+  # https://github.com/alpinelinux/apk-tools/blob/b5a31c0d865342ad80be10d68f1bb3d3ad9b0866/src/database.c#L2476
   # https://github.com/openwrt/openwrt/blob/openwrt-24.10/package/base-files/files/lib/functions.sh#L385-L401
   # https://github.com/openwrt/openwrt/blob/main/include/package-pack.mk#L538-L550
+  case "${APK_SCRIPT:-}" in
+    post-install|post-upgrade) return 0 ;;
+  esac
   [ -e "$APK_DB" ]
+}
+
+service_stops_here() {
+  # The OpenWrt IPK has a prerm: default_prerm stops the service before the files are
+  # replaced, and a second stop_service runs the firewall cleanup and removes the
+  # snapshot again. Everywhere else this is the first thing to run after the files were
+  # replaced: apk's post-install starts the old daemon, because default_postinst runs
+  # before this file is inlined, and Entware's prerm ends with an unconditional
+  # `exit 0`, so a stop that failed there is never reported.
+  [ "$PKG_LAYOUT" = "openwrt" ] && ! service_starts_here && return 1
+  return 0
+}
+
+service_is_enabled() {
+  # OpenWrt does not start a service the user disabled on an upgrade (default_postinst:
+  # `elif ! "$i" enabled; then continue`), and neither may this script: a package
+  # upgrade would switch it back on. rc.common answers `enabled` from the rc.d symlinks.
+  # A fresh install enables the service, so only an upgrade has to ask, and Entware's
+  # init script has no such action, so the check is OpenWrt only.
+  [ "$PKG_LAYOUT" = "openwrt" ] || return 0
+  [ "${PKG_UPGRADE:-0}" = "1" ] || return 0
+  [ -x "$INIT_SCRIPT_OWRT" ] || return 0
+  "$INIT_SCRIPT_OWRT" enabled
 }
 
 isp_interface_func() {
@@ -136,10 +188,10 @@ install_binary_func() {
   rm -rf "/opt/tmp/nfqws2_binary"
 }
 
-# Stop before touching files the daemon runs from. The old gate was
-# `[ -f "$INIT_SCRIPT" ]`, the Entware path, which no OpenWrt install has, so neither
+# Stop before touching files the daemon runs from, where nobody else has. The old gate
+# was `[ -f "$INIT_SCRIPT" ]`, the Entware path, which no OpenWrt install has, so neither
 # the stop nor the start below ever ran there.
-if service_is_live; then
+if service_stops_here; then
   stop_func
 fi
 
@@ -151,9 +203,12 @@ fi
 # Install configuration
 install_config_func
 
-# Start the service where nobody else does
-if service_is_live && service_starts_here; then
-  start_func
+# Start the service where nobody else does, and report a failure: for apk this body is
+# the last thing in post-install, so a start that failed would otherwise be a successful
+# install with no daemon behind it.
+rc=0
+if service_starts_here && service_is_enabled; then
+  start_func || rc=$?
 fi
 
-exit 0
+exit $rc
