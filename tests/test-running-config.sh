@@ -67,6 +67,25 @@ kill "$live" 2>/dev/null || :
 wait "$live" 2>/dev/null || :
 live=
 
+# A stop that finds no daemon running must drop the snapshot as well: that branch in
+# stop() returns before removing it. The snapshot is the state of the running daemon
+# and the standalone firewall_iptables / firewall_ip6tables actions source it, so
+# running one after a crash installed rules for a daemon that is gone.
+echo 'NFQUEUE_NUM=300' > "$snapshot"
+rm -f "$work/run/pid"
+if sh "$work/entware" stop > "$work/out" 2>&1; then
+  echo 'stop with no daemon must exit non-zero' >&2
+  exit 1
+fi
+test ! -e "$snapshot" || { echo 'stop with no daemon left the snapshot behind' >&2; exit 1; }
+# The consequence: a standalone firewall_iptables must use the conf, not the old state.
+: > "$work/rules"
+sh "$work/entware" firewall_iptables >/dev/null
+grep -q -- '--queue-num 301 ' "$work/rules" || {
+  echo 'a stale snapshot leaked into the firewall rules' >&2
+  exit 1
+}
+
 # After a crash, restart must pass the edited queue to the daemon.
 cp "$work/before" "$snapshot"
 if sh "$work/entware" restart > "$work/out" 2>&1; then exit 1; fi
