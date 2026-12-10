@@ -23,8 +23,7 @@ start() {
     return 1
   fi
 
-  firewall_iptables
-  firewall_ip6tables
+  start_firewall || return 1
   system_config
 
   echo 'Started NFQWS2 service'

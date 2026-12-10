@@ -122,4 +122,45 @@ test -f "$jump" || fail 'expected the previous IPv6 jump to survive the failed s
 entware_action stop >/dev/null 2>&1 || :  # No daemon is running.
 test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived stop after a failed start'
 
+# The init command must roll back a partial start on either firewall failure.
+start_with_firewall_error() (
+  set +eu
+  . "$repo/etc/init.d/common"
+  kernel_modules() { :; }
+  ndmc_cli() { :; }
+  system_config() { :; }
+  iptables() { [ "$family:$4:$5" != "ipv4:-A:$IPT_GROUP_POST" ] && mock_firewall iptables "$@"; }
+  ip6tables() { [ "$family:$4:$5" != "ipv6:-A:$IPT_GROUP_POST" ] && mock_firewall ip6tables "$@"; }
+
+  if [ "$platform" = entware ]; then
+    NFQWS_BIN=fake_daemon
+    fake_daemon() { echo 123 > "$PIDFILE"; }
+    is_running() { PID_SAVED=123; test -f "$PIDFILE"; }
+    kill() { echo "$*" > "$work/signal"; }
+    . "$repo/etc/init.d/entware-end"
+  else
+    . "$repo/etc/init.d/openwrt-end"
+    procd_open_instance() { :; }
+    procd_set_param() { :; }
+    procd_close_instance() { :; }
+    stop() { stop_service; }
+    start_service
+    # rc.common calls procd_close_service even if start_service just returns.
+    echo submitted
+  fi
+)
+
+echo 'IPV6_ENABLED=1' > "$CONFFILE"
+for platform in entware openwrt; do
+  for family in ipv4 ipv6; do
+    reset_commands
+    rm -f "$work/signal"
+    if start_with_firewall_error start > "$work/start.log" 2>&1; then fail "$platform ignored $family failure"; fi
+    grep -q 'Failed to install NFQWS2 firewall rules' "$work/start.log"
+    test ! -e "$RUNFILE" && test ! -e "$PIDFILE" || fail 'start left service state behind'
+    test -z "$(ls "$work/state")" || fail 'start left firewall jumps behind'
+    if [ "$platform" = entware ]; then grep -qx -- '-15 123' "$work/signal"; fi
+  done
+done
+
 printf '%s\n' 'Firewall reply chain checks passed'

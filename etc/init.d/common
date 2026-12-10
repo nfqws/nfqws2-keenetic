@@ -426,6 +426,16 @@ firewall_ip6tables() (
   _firewall_start ip6tables
 )
 
+start_firewall() {
+  if firewall_iptables && firewall_ip6tables; then
+    return 0
+  fi
+
+  echo 'Failed to install NFQWS2 firewall rules, stopping the service' >&2
+  stop
+  return 1
+}
+
 firewall_stop() (
   _firewall_stop iptables
   _firewall_stop ip6tables

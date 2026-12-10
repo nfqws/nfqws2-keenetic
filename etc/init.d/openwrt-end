@@ -25,8 +25,7 @@ start_service() {
   procd_set_param stderr 1
   procd_close_instance
 
-  firewall_iptables
-  firewall_ip6tables
+  start_firewall || exit 1
   system_config
 
   echo 'Started NFQWS2 service'
