@@ -62,4 +62,58 @@ reset_config
 PKG_UPGRADE=1 IPKG_INSTROOT= sh "$work/preinst" 1.4.0 >/dev/null
 test ! -s "$TEST_ROOT/stops"
 
+mkdir -p "$TEST_ROOT/usr/bin" "$TEST_ROOT/tmp/nfqws2_binary"
+sed 's#/opt/#/#g' "$repo/common/ipk/postinst" |
+  sed -e "s#\"/tmp/#\"$TEST_ROOT/tmp/#g" \
+      -e "s#\"/etc/#\"$TEST_ROOT/etc/#g" \
+      -e "s#\"/usr/#\"$TEST_ROOT/usr/#g" > "$work/postinst"
+
+# Shell functions override the built-in BusyBox applets during the test.
+cat > "$work/runner" <<'EOF'
+#!/bin/sh
+route() { printf 'default via 192.0.2.1 dev eth3\n'; }
+ip() {
+  dev=
+  prev=
+  for arg in "$@"; do
+    [ "$prev" = dev ] && dev=$arg
+    prev=$arg
+  done
+  if [ -n "${GLOBAL_WAN:-}" ] && [ "$dev" = "$GLOBAL_WAN" ]; then
+    printf 'inet6 2001:db8::1/64 scope global %s\n' "$dev"
+  else
+    printf 'inet6 fe80::1/64 scope link\n'
+  fi
+}
+uname() { printf 'i686\n'; }
+. "$1"
+EOF
+printf 'x86 binary\n' > "$TEST_ROOT/tmp/nfqws2_binary/nfqws2-x86"
+
+for interp in sh bash dash; do
+  command -v "$interp" >/dev/null 2>&1 || continue
+
+  for want in 1 0; do
+    printf 'CONFIG_VERSION=1\nISP_INTERFACE="eth3"\nIPV6_ENABLED=0\n' > \
+      "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
+    echo install > "$TEST_ROOT/tmp/nfqws2_install_type"
+    if [ "$want" = 1 ]; then GLOBAL_WAN=eth3; else GLOBAL_WAN=; fi
+    GLOBAL_WAN="$GLOBAL_WAN" "$interp" "$work/runner" "$work/postinst" >/dev/null
+    got=$(grep '^IPV6_ENABLED=' "$TEST_ROOT/etc/nfqws2/nfqws2.conf")
+    [ "$got" = "IPV6_ENABLED=$want" ] || {
+      echo "$interp: global IPv6 on eth3 expected IPV6_ENABLED=$want, got $got" >&2
+      exit 1
+    }
+  done
+
+  rm -f "$TEST_ROOT/usr/bin/nfqws2"
+  mkdir -p "$TEST_ROOT/tmp/nfqws2_binary"
+  printf 'x86 binary\n' > "$TEST_ROOT/tmp/nfqws2_binary/nfqws2-x86"
+  GLOBAL_WAN= "$interp" "$work/runner" "$work/postinst" >/dev/null
+  test -f "$TEST_ROOT/usr/bin/nfqws2" || {
+    echo "$interp: uname -m=i686 must install the x86 binary as /usr/bin/nfqws2" >&2
+    exit 1
+  }
+done
+
 echo 'Package upgrade stop checks passed'
