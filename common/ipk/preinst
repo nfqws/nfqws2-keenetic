@@ -9,6 +9,12 @@ if [ -n "${IPKG_INSTROOT:-}" ] || { [ -n "${PKG_ROOT:-}" ] && [ "$PKG_ROOT" != "
   exit 0
 fi
 
+# APK upgrades do not run prerm. Stop before replacing files or migrating config.
+INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
+  "$INIT_SCRIPT_OWRT" stop || exit $?
+fi
+
 # Migrations
 NEED_MIGRATION_CONF=0
 NEED_MIGRATION_LIST=0
@@ -21,7 +27,6 @@ elif [ "$INSTALLED_VERSION" -lt "$CURRENT_VERSION" ]; then
   NEED_MIGRATION_CONF=1
 fi
 
-# Record the final mode before stopping the service or moving its config.
 NFQWS_INSTALL_TYPE=install
 if [ "${PKG_UPGRADE:-0}" = "1" ] && [ "$NEED_MIGRATION_CONF" -eq 0 ]; then
   NFQWS_INSTALL_TYPE=upgrade
@@ -30,12 +35,6 @@ fi
 mkdir -p "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
 echo "$NFQWS_INSTALL_TYPE" > "/opt/tmp/nfqws2_install_type" ||
   { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
-
-# APK upgrades do not run prerm. Stop before replacing files or migrating config.
-INIT_SCRIPT_OWRT="/opt/etc/init.d/nfqws2-keenetic"
-if [ "${PKG_UPGRADE:-0}" = "1" ] && [ -x "$INIT_SCRIPT_OWRT" ]; then
-  "$INIT_SCRIPT_OWRT" stop || exit $?
-fi
 
 if [ $NEED_MIGRATION_CONF -ne 0 ] && [ -f "$CONFFILE" ]; then
   mv "$CONFFILE" "$CONFFILE-old" || {
