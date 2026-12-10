@@ -35,7 +35,6 @@ stop() {
 
   if ! is_running; then
     echo 'Service NFQWS2 is not running' >&2
-    . "$CONFFILE"
     return 1
   fi
 
