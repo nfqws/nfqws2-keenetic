@@ -59,7 +59,7 @@ for manager in apk opkg; do
   test "$(cat "$marker")" = install
 done
 
-# Marker failure must abort before stopping the service or migrating the config.
+# A marker write failure after stop must leave the config in place.
 reset_config
 mkdir "$marker"
 if PKG_UPGRADE=1 sh "$work/preinst" 1.4.0 >"$work/error" 2>&1; then
@@ -67,7 +67,7 @@ if PKG_UPGRADE=1 sh "$work/preinst" 1.4.0 >"$work/error" 2>&1; then
   exit 1
 fi
 grep -Fq 'nfqws2_install_type' "$work/error"
-test ! -s "$TEST_ROOT/stops"
+test "$(cat "$TEST_ROOT/stops")" = stop
 test -f "$config"
 test ! -e "$config-old"
 rmdir "$marker"
@@ -92,6 +92,7 @@ reset_config
 rc=0
 PKG_UPGRADE=1 IPKG_INSTROOT= STOP_STATUS=7 sh "$work/preinst" 1.4.0 >/dev/null || rc=$?
 test "$rc" -eq 7
+test ! -e "$marker"
 test -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf"
 test ! -f "$TEST_ROOT/etc/nfqws2/nfqws2.conf-old"
 
