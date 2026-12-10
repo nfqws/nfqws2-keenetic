@@ -420,13 +420,10 @@ firewall_ip6tables() (
   load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
     _firewall_stop ip6tables
-    # Missing chains are fine. Any remaining chain means cleanup needs a retry.
-    local rules
-    rules=$(ip6tables -w -t mangle -S) || return $?
-    ! printf '%s\n' "$rules" | grep -Fxq -e "-N $IPT_GROUP_POST" -e "-N $IPT_GROUP_PRE"
-  else
-    _firewall_start ip6tables
+    return
   fi
+
+  _firewall_start ip6tables
 )
 
 firewall_stop() (

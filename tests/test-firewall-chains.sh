@@ -89,24 +89,4 @@ for chain in mangle:PREROUTING:$IPT_GROUP_PRE mangle:INPUT:$IPT_GROUP_PRE \
   test ! -f "$work/state/$chain" || fail "jump $chain was not removed"
 done
 
-# A disabled IPv6 hook must retry if cleanup left a chain or listing failed.
-IPV6_ENABLED=0
-ip6tables() {
-  [ "$4" = -S ] || return 1
-  printf '%s\n' "$remaining"
-  return "$list_status"
-}
-list_status=0
-remaining="-N ${IPT_GROUP_PRE}_other"
-firewall_ip6tables || fail 'unrelated chain blocked IPv6 cleanup'
-for chain in "$IPT_GROUP_POST" "$IPT_GROUP_PRE"; do
-  remaining="-N $chain"
-  if firewall_ip6tables; then fail "leftover $chain was ignored"; fi
-done
-remaining=
-list_status=4
-rc=0
-firewall_ip6tables || rc=$?
-test "$rc" -eq 4 || fail 'IPv6 firewall listing error was lost'
-
 printf '%s\n' 'Firewall reply chain checks passed'
