@@ -15,7 +15,11 @@ extra_command "kernel_modules" "Load kernel modules"
 start_service() {
   validate_config || return 1
   # Same order as Entware: no snapshot, no start. The instance is configured after
-  # this, so returning here leaves procd with nothing to spawn.
+  # this, so returning here leaves procd with nothing to spawn - and `procd_close_service
+  # set` with an empty instance list drops an instance that was already running, which
+  # is the accepted trade: fail-open beats a daemon on the conf's queue and rules on the
+  # snapshot's. Note rc.common wraps this in rc_procd, so its status is replaced by
+  # procd_close_service's: the guard is state-safe here, not status-safe.
   if ! create_running_config; then
     echo 'Cannot write the running config snapshot, service not started' >&2
     return 1

@@ -43,14 +43,19 @@ done
 find_argv0_binary() {
   for cand in "$@"; do
     [ -x "$cand" ] || continue
-    "$cand" 5 >/dev/null 2>&1 &
-    probe=$!
-    argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/$probe/cmdline" | head -n 1)
-    kill "$probe" 2>/dev/null || :
-    if [ "$argv0" = "$cand" ]; then
-      printf '%s\n' "$cand"
-      return 0
-    fi
+    # The child may not have exec'd yet when /proc is read, and then its cmdline is
+    # still the shell's. Retry before ruling a candidate out: on a loaded router all
+    # of them can miss in one pass, which reports a failure that is not there.
+    for try in 1 2 3 4 5; do
+      "$cand" 5 >/dev/null 2>&1 &
+      probe=$!
+      argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/$probe/cmdline" | head -n 1)
+      kill "$probe" 2>/dev/null || :
+      if [ "$argv0" = "$cand" ]; then
+        printf '%s\n' "$cand"
+        return 0
+      fi
+    done
   done
   return 1
 }
@@ -208,12 +213,11 @@ grep -q '^NFQUEUE_NUM=301$' "$SNAP" || {
 # snapshot, so a start past a failed write runs the daemon on the conf's queue and keeps
 # the rules on the queue of the snapshot it could not replace (read-only Entware volume,
 # full storage). Staged as a directory in the temp file's place with a regular file at
-# the snapshot's: no mv stub (busybox ash resolves mv to its own applet and ignores
-# PATH), no permission bits (this suite runs as root on a router).
-# The temp path is a directory and the snapshot a regular file: the write fails for the
-# root user too, and the rename cannot replace a file with a directory. A dangling
-# symlink temp path is NOT a usable stand-in - `mv -f symlink file` succeeds and moves
-# the link over the snapshot, which is a destroyed snapshot, not a failed write.
+# the snapshot's: the write fails and the rename cannot replace a file with a directory,
+# for the root user too (this suite runs as root on a router, so no permission bits),
+# and no mv stub is needed (busybox ash resolves mv to its own applet, ignoring PATH).
+# A dangling symlink temp path is NOT a usable stand-in: `mv -f symlink file` succeeds
+# and moves the link over the snapshot - a destroyed snapshot, not a failed write.
 mkdir -p "$work/ro/nfqws2.conf.run.tmp"
 printf 'NFQUEUE_NUM=300\nPOLICY_MARK=stale\n' > "$work/ro/nfqws2.conf.run"
 CONF="$work/ro/nfqws2.conf"
@@ -251,6 +255,13 @@ esac
 CONF="$work/nfqws2.conf"
 assemble entware-start entware-end "$work/S51nfqws2"
 assemble openwrt-start openwrt-end "$work/nfqws2-keenetic"
+
+# An unexpected action must not be reported as success: the ndm hook calls
+# firewall_"$type", so an empty or renamed $type has to come back non-zero rather than
+# look like a repair that worked.
+rc=0
+sh "$work/S51nfqws2" firewall_bogus >/dev/null 2>&1 || rc=$?
+test "$rc" -ne 0 || { echo 'an unknown action must exit non-zero' >&2; exit 1; }
 
 # IPv6 switched off between runs, with the chains of the previous run still installed:
 # a crash leaves the rules behind and a direct start does not go through stop, so the
