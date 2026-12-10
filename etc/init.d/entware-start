@@ -5,4 +5,5 @@ PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 NFQWS_BIN="/opt/usr/bin/nfqws2"
 CONFFILE="/opt/etc/nfqws2/nfqws2.conf"
+RUNFILE="/var/run/nfqws2.conf.run"
 PIDFILE="/opt/var/run/nfqws2.pid"

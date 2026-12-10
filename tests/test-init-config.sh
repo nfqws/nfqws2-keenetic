@@ -5,6 +5,7 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CONFFILE="$work/config"
+RUNFILE="$work/run/nfqws2.conf.run"
 : > "$CONFFILE"
 . "$repo/etc/init.d/common"
 
@@ -38,3 +39,37 @@ reset_args
 NFQWS_ARGS_CUSTOM='--filter-tcp=80 --new --filter-tcp=443'
 validate_config
 printf '%s\n' 'Config validation checks passed'
+
+# The running service keeps its original firewall settings until stopped.
+mkdir "$work/run"
+echo 'TCP_PORTS=443' > "$CONFFILE"
+echo 'TCP_PORTS=80' > "$CONFFILE.run"
+. "$repo/etc/init.d/common"
+test "$TCP_PORTS" = 443
+ndmc_cli() { :; }
+ISP_INTERFACE='wan ppp+'
+IPV6_ENABLED=1
+UDP_PORTS=
+POLICY_NAME='Test policy'
+POLICY_EXCLUDE=0
+NFQUEUE_NUM=300
+create_running_config
+test ! -e "$CONFFILE.run"
+# A failed replacement must leave the previous snapshot readable.
+if (mv() { return 1; }; TCP_PORTS=80; create_running_config); then
+  echo 'Ignored a failed snapshot replacement' >&2
+  exit 1
+fi
+test "$(ls -A "$work/run")" = nfqws2.conf.run
+
+echo 'TCP_PORTS=8443' > "$CONFFILE"
+unset ISP_INTERFACE POLICY_NAME UDP_PORTS
+. "$repo/etc/init.d/common"
+test "$TCP_PORTS" = 443
+test "$ISP_INTERFACE" = 'wan ppp+'
+test "$POLICY_NAME" = 'Test policy'
+test -z "$UDP_PORTS"
+remove_running_config
+test ! -e "$RUNFILE"
+test "$TCP_PORTS" = 8443
+printf '%s\n' 'Running config checks passed'

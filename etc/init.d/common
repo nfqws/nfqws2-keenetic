@@ -10,8 +10,8 @@ IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
 . "$CONFFILE"
-if [ -f "$CONFFILE.run" ]; then
-  . "$CONFFILE.run"
+if [ -f "${RUNFILE:-}" ]; then
+  . "$RUNFILE"
 fi
 
 is_running() {
@@ -115,18 +115,30 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  echo "ISP_INTERFACE=\"$ISP_INTERFACE\"" > "$CONFFILE.run"
-  echo "IPV6_ENABLED=$IPV6_ENABLED" >> "$CONFFILE.run"
-  echo "TCP_PORTS=$TCP_PORTS" >> "$CONFFILE.run"
-  echo "UDP_PORTS=$UDP_PORTS" >> "$CONFFILE.run"
-  echo "POLICY_NAME=\"$POLICY_NAME\"" >> "$CONFFILE.run"
-  echo "POLICY_EXCLUDE=$POLICY_EXCLUDE" >> "$CONFFILE.run"
-  echo "POLICY_MARK=\"$POLICY_MARK\"" >> "$CONFFILE.run"
-  echo "NFQUEUE_NUM=$NFQUEUE_NUM" >> "$CONFFILE.run"
+  # Firewall hooks can read the snapshot while the service starts.
+  local tmp
+  tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
+  printf '%s\n' \
+    "ISP_INTERFACE=\"$ISP_INTERFACE\"" \
+    "IPV6_ENABLED=$IPV6_ENABLED" \
+    "TCP_PORTS=$TCP_PORTS" \
+    "UDP_PORTS=$UDP_PORTS" \
+    "POLICY_NAME=\"$POLICY_NAME\"" \
+    "POLICY_EXCLUDE=$POLICY_EXCLUDE" \
+    "POLICY_MARK=\"$POLICY_MARK\"" \
+    "NFQUEUE_NUM=$NFQUEUE_NUM" > "$tmp" && mv -f "$tmp" "$RUNFILE" || {
+    rm -f "$tmp"
+    return 1
+  }
+
+  # An unclean shutdown of an older version may have left this on flash.
+  if [ -f "$CONFFILE.run" ]; then
+    rm -f "$CONFFILE.run" || :
+  fi
 }
 
 remove_running_config() {
-  rm -f "$CONFFILE.run"
+  rm -f "$RUNFILE"
   . "$CONFFILE"
 }
 
