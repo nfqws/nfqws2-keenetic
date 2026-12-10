@@ -73,3 +73,19 @@ remove_running_config
 test ! -e "$RUNFILE"
 test "$TCP_PORTS" = 8443
 printf '%s\n' 'Running config checks passed'
+
+# A non-root status check cannot source the private snapshot. Fail on any read,
+# even when the test itself runs as root.
+echo 'exit 1' > "$CONFFILE"
+echo 'exit 1' > "$RUNFILE"
+chmod 600 "$RUNFILE"
+(
+  set -- status
+  . "$repo/etc/init.d/entware-start"
+  CONFFILE="$work/config"
+  RUNFILE="$work/run/nfqws2.conf.run"
+  PIDFILE="$work/missing.pid"
+  . "$repo/etc/init.d/common"
+  . "$repo/etc/init.d/entware-end"
+) > "$work/status"
+grep -qx 'Service NFQWS2 is stopped' "$work/status"
