@@ -427,7 +427,6 @@ firewall_ip6tables() (
 )
 
 firewall_stop() (
-  load_running_config
   _firewall_stop iptables
   _firewall_stop ip6tables
 )

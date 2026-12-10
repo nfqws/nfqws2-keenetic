@@ -78,10 +78,16 @@ for failures in 0 2 5; do
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
 done
 : > "$work/attempts"
-(set +e; table=filter; type=iptables; . "$work/hook")
-test ! -s "$work/attempts"
+run_skipped_hook() (
+  set +e
+  table=$1 type=iptables
+  cat() { echo "$*" >> "$work/pid-reads"; command cat "$@"; }
+  . "$work/hook"
+)
+run_skipped_hook filter
 rm "$work/pid"
-(set +e; table=mangle; type=iptables; . "$work/hook")
+run_skipped_hook mangle
+test ! -s "$work/pid-reads"
 test ! -s "$work/attempts"
 # A live PID that is not nfqws2 (the kernel recycled it after the daemon died)
 # must not make the hook install rules. kill -0 alone cannot tell the difference.
