@@ -429,7 +429,6 @@ firewall_ip6tables() (
 firewall_stop() (
   load_running_config
   _firewall_stop iptables
-  # A previous run may have left IPv6 chains even if its snapshot is gone.
   _firewall_stop ip6tables
 )
 

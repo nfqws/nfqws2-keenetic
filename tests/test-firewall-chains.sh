@@ -94,15 +94,32 @@ for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IP
   test ! -f "$work/state/$chain" || fail "jump $chain was not removed"
 done
 
-# IPv6 teardown must not depend on IPV6_ENABLED: the flag can change between
-# start and stop, and a skipped teardown leaves nfqws_post/nfqws_pre hooked into
-# INPUT/FORWARD forever, queueing IPv6 to a daemon that is gone.
+# A crashed IPv6-enabled run left jumps behind. The next Entware start writes
+# an IPv6-disabled snapshot before the daemon fails. Stop must still remove the jumps.
 reset_commands
-IPV6_ENABLED=1
-_firewall_start ip6tables || fail 'ip6tables start failed'
-test -n "$(ls "$work/state")" || fail 'ip6tables start installed no jumps'
-IPV6_ENABLED=0
-firewall_stop
-test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived a stop with IPV6_ENABLED=0'
+RUNFILE="$work/snapshot"
+PIDFILE="$work/pid"
+NFQWS_BIN=false
+LOG_LEVEL=0
+entware_action() (
+  set +eu
+  . "$repo/etc/init.d/common"
+  ndmc_cli() { :; }
+  kernel_modules() { :; }
+  . "$repo/etc/init.d/entware-end"
+)
+echo 'IPV6_ENABLED=1' > "$RUNFILE"
+entware_action firewall_ip6tables || fail 'failed to install the previous IPv6 rules'
+jump="$work/state/ip6tables:mangle:INPUT:$IPT_GROUP_PRE"
+test -f "$jump" || fail 'missing IPv6 INPUT jump before start'
+
+echo 'IPV6_ENABLED=0' > "$CONFFILE"
+if entware_action start > "$work/start.log" 2>&1; then fail 'daemon failure must fail start'; fi
+grep -q 'daemon exited with an error' "$work/start.log" || fail 'start did not reach the daemon'
+grep -qx 'IPV6_ENABLED=0' "$RUNFILE" || fail 'failed start did not replace the snapshot'
+test -f "$jump" || fail 'expected the previous IPv6 jump to survive the failed start'
+
+entware_action stop >/dev/null 2>&1 || :  # No daemon is running.
+test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived stop after a failed start'
 
 printf '%s\n' 'Firewall reply chain checks passed'

@@ -15,10 +15,7 @@ extra_command "kernel_modules" "Load kernel modules"
 start_service() {
   # rc.common submits an empty service to procd if start_service just returns.
   validate_config || exit 1
-  if ! create_running_config; then
-    echo 'Cannot write the running config snapshot, service not started' >&2
-    exit 1
-  fi
+  create_running_config || exit 1
   kernel_modules
 
   procd_open_instance

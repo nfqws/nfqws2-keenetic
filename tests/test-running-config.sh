@@ -213,18 +213,15 @@ grep -q '^NFQUEUE_NUM=301$' "$RUNFILE" || {
 # Make temporary-file creation fail before the rename, including when run as root.
 # Only the two script copies assembled below see this override.
 printf 'mktemp() { return 1; }\n' >> "$work/noop"
+printf 'kernel_modules() { echo kernel_modules >> "$RULES"; }\n' >> "$work/noop"
 snapshot 300 stale
 assemble entware-start entware-end "$work/S51-ro"
 base_conf 301
 : > "$RULES"
 rc=0
-out=$(sh "$work/S51-ro" start 2>&1) || rc=$?
+sh "$work/S51-ro" start >/dev/null 2>&1 || rc=$?
 test "$rc" -ne 0 || { echo 'start must fail when the snapshot cannot be written' >&2; exit 1; }
-case "$out" in
-  *'snapshot'*) ;;
-  *) echo "start must say why it refused, got: $out" >&2; exit 1 ;;
-esac
-test ! -s "$RULES" || { echo 'a refused start must not install rules' >&2; exit 1; }
+test ! -s "$RULES" || { echo 'a refused start must not load modules or install rules' >&2; exit 1; }
 grep -q 'POLICY_MARK=stale' "$RUNFILE" || {
   echo 'a failed snapshot write must not clobber the snapshot the daemon runs on' >&2
   exit 1
@@ -235,16 +232,10 @@ grep -q 'POLICY_MARK=stale' "$RUNFILE" || {
 assemble openwrt-start openwrt-end "$work/nfqws2-keenetic-ro"
 : > "$RULES"
 rc=0
-out=$(sh -c '. "$1"; initscript="$2"; shift 2; . "$initscript"; start_service' \
-  sh "$work/procd.sh" "$work/nfqws2-keenetic-ro" 2>&1) || rc=$?
+sh -c '. "$1"; initscript="$2"; shift 2; . "$initscript"; start_service' \
+  sh "$work/procd.sh" "$work/nfqws2-keenetic-ro" >/dev/null 2>&1 || rc=$?
 test "$rc" -ne 0 || { echo 'OpenWrt start_service must fail when the snapshot cannot be written' >&2; exit 1; }
-case "$out" in
-  *'snapshot'*) ;;
-  *) echo "OpenWrt start_service must say why it refused, got: $out" >&2; exit 1 ;;
-esac
-case "$(rules)" in
-  *'--qnum='*) echo 'OpenWrt start_service must not define an instance' >&2; exit 1 ;;
-esac
+test ! -s "$RULES" || { echo 'a refused OpenWrt start must not load modules or configure procd or firewall' >&2; exit 1; }
 
 # An unexpected action must not be reported as success: the ndm hook calls
 # firewall_"$type", so an empty or renamed $type has to come back non-zero rather than

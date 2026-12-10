@@ -5,10 +5,7 @@ start() {
   fi
 
   validate_config || return 1
-  if ! create_running_config; then
-    echo 'Cannot write the running config snapshot, service not started' >&2
-    return 1
-  fi
+  create_running_config || return 1
   kernel_modules
 
   if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args); then
