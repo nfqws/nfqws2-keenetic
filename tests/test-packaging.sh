@@ -41,6 +41,15 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     cmp "fixture/$arch/binaries/linux-${dir/aarch64/arm64}/nfqws2" unpack/opt/usr/bin/nfqws2
     test -x unpack/opt/usr/bin/nfqws2
     cmp fixture/arm64/lua/zapret-lib.lua.gz unpack/opt/etc/nfqws2/lua/zapret-lib.lua.gz
+    # opkg preserves a user edited conffile only when control/md5sums carries its sha256,
+    # so every conffiles entry must be listed and the digest must match the file as
+    # shipped in data.tar.gz. Missing entry: remove+install overwrites the user's config.
+    test "$(wc -l < unpack/md5sums)" -eq "$(wc -l < unpack/conffiles)"
+    while read -r sum path; do
+        grep -qx "$path" unpack/conffiles
+        check=$(sha256sum "unpack$path" | cut -d' ' -f1)
+        test "$check" = "$sum" || { echo "md5sums: $path lists $sum, file is $check" >&2; exit 1; }
+    done < unpack/md5sums
     rm -rf unpack
 done
 for dir in out/all/data/opt out/openwrt/data; do

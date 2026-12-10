@@ -21,6 +21,22 @@ _conffiles:
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/conffiles; \
 	fi
 
+# opkg decides "the user edited this conffile" from control/md5sums: the digest must be
+# sha256 (Entware opkg 2025-11 ignores an md5 hex digest and records sha256 of the
+# installed file) and the path must match the conffiles entry verbatim. Without the file
+# opkg records the digest of whatever is on disk at install time, so the user's edited
+# conf, lists and ipset files look pristine and the next remove+install replaces them
+# with the packaged defaults. Digests are taken from the repo sources, which is exactly
+# what gets copied into data.tar.gz.
+_md5sums: _conffiles
+	@dst=out/$(BUILD_DIR)/control/md5sums; : > $$dst; \
+	while read -r f; do \
+		[[ -z "$$f" ]] && continue; \
+		src="$${f#/opt/}"; src="$${src#/}"; \
+		[[ -f "$$src" ]] || { echo "md5sums: no packaged source for conffile $$f" >&2; exit 1; }; \
+		printf '%s  %s\n' "$$(sha256sum "$$src" | cut -d' ' -f1)" "$$f"; \
+	done < out/$(BUILD_DIR)/control/conffiles > $$dst
+
 _control:
 	echo "Package: nfqws2-keenetic" > out/$(BUILD_DIR)/control/control
 	echo "Version: $(VERSION)" >> out/$(BUILD_DIR)/control/control
@@ -93,6 +109,7 @@ _ipk:
 	make _conffiles
 	make _control
 	make _scripts
+	make _md5sums
 	cd out/$(BUILD_DIR)/control; tar czvf ../control.tar.gz .; cd ../../..
 
 	# data.tar.gz
