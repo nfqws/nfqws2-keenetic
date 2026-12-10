@@ -22,16 +22,13 @@ elif [ "$INSTALLED_VERSION" -lt "$CURRENT_VERSION" ]; then
 fi
 
 # Record the final mode before stopping the service or moving its config.
-if [ "$NEED_MIGRATION_CONF" -ne 0 ]; then
-  MARKER_VALUE=install
-elif [ "${PKG_UPGRADE:-0}" = "1" ]; then
-  MARKER_VALUE=upgrade
-else
-  MARKER_VALUE=install
+NFQWS_INSTALL_TYPE=install
+if [ "${PKG_UPGRADE:-0}" = "1" ] && [ "$NEED_MIGRATION_CONF" -eq 0 ]; then
+  NFQWS_INSTALL_TYPE=upgrade
 fi
 
 mkdir -p "/opt/tmp" || { echo "Cannot create /opt/tmp" >&2; exit 1; }
-echo "$MARKER_VALUE" > "/opt/tmp/nfqws2_install_type" ||
+echo "$NFQWS_INSTALL_TYPE" > "/opt/tmp/nfqws2_install_type" ||
   { echo "Cannot write /opt/tmp/nfqws2_install_type" >&2; exit 1; }
 
 # APK upgrades do not run prerm. Stop before replacing files or migrating config.
