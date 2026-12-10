@@ -4,13 +4,28 @@
 # separate process with sandboxed paths, the same way the package tests do.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+# The hook repeats these literals instead of reading them from the init script, and
+# packages.mk copies the hook verbatim, so nothing keeps them equal. A mismatch fails
+# the pidfile read or the argv0 comparison on every ndm event: the hook exits 0 and the
+# rules stay deleted with the daemon up. Entware only, packages.mk installs the hook
+# for Entware builds alone.
+for var in NFQWS_BIN PIDFILE; do
+  hook_val=$(sed -n "s/^$var=\"\(.*\)\"$/\1/p" "$repo/etc/ndm/netfilter.d/100-nfqws2.sh")
+  init_val=$(sed -n "s/^$var=\"\(.*\)\"$/\1/p" "$repo/etc/init.d/entware-start")
+  if [ -z "$hook_val" ] || [ "$hook_val" != "$init_val" ]; then
+    echo "$var drift: hook '$hook_val', init '$init_val'" >&2
+    exit 1
+  fi
+done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 TEST_ROOT="$work/root"
 mkdir -p "$TEST_ROOT" "$work/bin"
 
-# `sleep` is stubbed: the retry loop would otherwise cost four seconds per failing
-# case. External command, so a PATH stub is enough for busybox ash too.
+# `sleep` is stubbed so the retry loop does not cost four seconds per failing case.
+# External command, so a PATH stub is enough for busybox ash too, provided the hook's
+# own PATH is rewritten below to put this directory first.
 printf '#!/bin/sh\nexit 0\n' > "$work/bin/sleep"
 chmod +x "$work/bin/sleep"
 export PATH="$work/bin:$PATH"
@@ -30,14 +45,19 @@ chmod +x "$TEST_ROOT/S51nfqws2"
 find_argv0_binary() {
   for cand in "$@"; do
     [ -x "$cand" ] || continue
-    "$cand" 5 >/dev/null 2>&1 &
-    probe=$!
-    argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/$probe/cmdline" | head -n 1)
-    kill "$probe" 2>/dev/null || :
-    if [ "$argv0" = "$cand" ]; then
-      printf '%s\n' "$cand"
-      return 0
-    fi
+    # The child may not have exec'd yet when /proc is read, and then its cmdline is
+    # still the shell's. Retry before ruling a candidate out: on a loaded router all
+    # of them can miss in one pass, which reports a failure that is not there.
+    for try in 1 2 3 4 5; do
+      "$cand" 5 >/dev/null 2>&1 &
+      probe=$!
+      argv0=$(tr '\0' '\n' 2>/dev/null < "/proc/$probe/cmdline" | head -n 1)
+      kill "$probe" 2>/dev/null || :
+      if [ "$argv0" = "$cand" ]; then
+        printf '%s\n' "$cand"
+        return 0
+      fi
+    done
   done
   return 1
 }
@@ -46,8 +66,12 @@ DAEMON=$(find_argv0_binary /usr/bin/sleep /bin/sleep /opt/bin/sleep /sbin/sleep)
   exit 1
 }
 
+# The hook's own PATH prefix holds /bin and /usr/bin, where a real sleep exists, so the
+# stub above would lose to it and the INIT_RC=3 case would pay four real seconds. Put
+# the stub dir first, the same way test-running-config.sh does for the assembled scripts.
 sed -e "s#^PIDFILE=.*#PIDFILE=\"$TEST_ROOT/nfqws2.pid\"#" \
     -e "s#^NFQWS_BIN=.*#NFQWS_BIN=\"$DAEMON\"#" \
+    -e "s#^PATH=.*#PATH=\"$work/bin:\"\$PATH#" \
     -e "s#/opt/etc/init.d/S51nfqws2#\"$TEST_ROOT/S51nfqws2\"#" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 
@@ -68,9 +92,11 @@ run_hook mangle iptables
 test "$(cat "$work/rc")" -eq 0
 test -z "$(calls)"
 
-# The pidfile is world-writable, so anything can end up in it. It must not reach
-# kill as extra arguments, and 0 means "every process in my process group", which
-# kill accepts.
+# The pidfile is world-writable, so anything can end up in it. What these pin is the
+# contract: exit 0 and no rules for content that is not a pid. The numeric guard is not
+# observable on its own - /proc/<garbage>/cmdline never yields the binary path, so the
+# argv0 check exits 0 anyway (verified by deleting the guard and re-running this file);
+# it stays because is_running has the same one and the hook is meant to mirror it.
 for pid in '' 'abc' '7 8' '0' '-1' '0x10'; do
   printf '%s' "$pid" > "$TEST_ROOT/nfqws2.pid"
   run_hook mangle iptables
