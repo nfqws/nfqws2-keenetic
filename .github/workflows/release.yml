@@ -21,6 +21,9 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
 
+    - name: Test OpenWrt flow offload
+      run: sh tests/test-openwrt-offload.sh
+
     - name: Test packaging
       run: bash tests/test-packaging.sh
 

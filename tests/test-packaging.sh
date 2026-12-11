@@ -60,6 +60,16 @@ for dir in out/all/data/opt out/openwrt/data; do
         cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
     done
 done
+# Only OpenWrt ships the optional fw4 integration. Keep Entware config intact.
+cmp etc/nfqws2/nfqws2.conf out/all/data/opt/etc/nfqws2/nfqws2.conf
+test ! -e out/all/data/opt/usr/share/nfqws2/flow-offload.sh
+test ! -e out/all/data/opt/etc/uci-defaults/90-nfqws2-offload
+grep -qx 'FLOW_OFFLOAD_CONTROL=0' out/openwrt/data/etc/nfqws2/nfqws2.conf
+cmp etc/init.d/openwrt-offload out/openwrt/data/usr/share/nfqws2/flow-offload.sh
+cmp common/ipk/openwrt-prerm out/openwrt/control/prerm
+sh -n out/openwrt/data/etc/init.d/nfqws2-keenetic
+sh -n out/openwrt/control/prerm
+
 # Exercise the SDK recipes on the same build directory used for both formats.
 sed -En '/^define (nfqws2_install_hook|Package\/nfqws2-keenetic\/(install|preinst|postinst))$/,/^endef$/p' \
     "$repo/openwrt/nfqws2-keenetic/Makefile" > sdk-install.mk
@@ -75,6 +85,7 @@ preinst postinst:
 	@$(file >$(format).$@,$(Package/nfqws2-keenetic/$@)):
 EOF
 make -f sdk-install.mk install >>build.log 2>&1 || { cat build.log; exit 1; }
+cmp etc/uci-defaults/90-nfqws2-offload out/sdk-data/etc/uci-defaults/90-nfqws2-offload
 tar -C out/sdk-data -czf out/openwrt-data.tar.gz .
 tmp_mode=$(tar -tvzf out/openwrt-data.tar.gz | awk '$NF == "./tmp/" {print $1}')
 if [[ "$tmp_mode" != drwxrwxrwt ]]; then
