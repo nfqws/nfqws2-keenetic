@@ -1,8 +1,8 @@
 diff --git a/docs/manual.en.md b/docs/manual.en.md
-index 773f9dc69b0ea71d4b8ed5c2b39893400fe2822e..b49d803f065f854c7004f58b1fd1090ab482c46d 100644
+index e38b54204a3c6aeee6aeccf1270cd1156110c266..292dd894788b6927e6dcee61365bde34478b7513 100644
 --- a/docs/manual.en.md
 +++ b/docs/manual.en.md
-@@ -655,6 +655,7 @@ General parameters for all versions - nfqws2, dvtws2, winws2.
+@@ -659,6 +659,7 @@ General parameters for all versions - nfqws2, dvtws2, winws2.
   --server=[0|1]                                         ; server mode. modifies various aspects of direction selection and source/destination ip/port for handling listeners
   --ipcache-lifetime=<int>                               ; IP cache entry lifetime in seconds. 0 - unlimited.
   --ipcache-hostname=[0|1]                               ; 1 or no argument enables hostname caching for use in zero-phase strategies
@@ -10,7 +10,7 @@ index 773f9dc69b0ea71d4b8ed5c2b39893400fe2822e..b49d803f065f854c7004f58b1fd1090a
   --reasm-disable=[type[,type]]                          ; disable fragment reassembly for a list of payloads: tls_client_hello quic_initial. without arguments - disable reasm for everything.
  
  DESYNC ENGINE INIT:
-@@ -1519,6 +1520,12 @@ Currently, two such payloads are supported: `tls_client_hello` and `quic_initial
+@@ -1576,6 +1577,12 @@ Currently, two such payloads are supported: `tls_client_hello` and `quic_initial
  
  For `tls_client_hello`, standard payload assembly of sequential TCP segments is performed, merging them into a single `reasm_data` block.
  
@@ -24,10 +24,10 @@ index 773f9dc69b0ea71d4b8ed5c2b39893400fe2822e..b49d803f065f854c7004f58b1fd1090a
  
  Until assembly is finalized, packets are accumulated in the internal buffer without calling Lua. Once finalized, the individual parts are replayed ([replay](#handling-multi-packet-payloads)). The Lua instances receive a dissection of each delayed packet, but with the fields `desync.replay=true`, `desync.replay_piece`, `desync.replay_count`, and `desync.replay_piece_last` set.
 diff --git a/docs/manual.md b/docs/manual.md
-index f0f21ecd4b9f5fa7039561a056cbd3e9a768fe19..f296da218515f754f5f6480adb1efd91a38082f0 100644
+index aa0312b734015ef0a70bf7d896b4415e0c43c798..4a44e54946956fdef880c3e8e6ab6ff8f75bf792 100644
 --- a/docs/manual.md
 +++ b/docs/manual.md
-@@ -715,6 +715,7 @@ nfqws2 использует стандартный парсер getopt_long_only
+@@ -719,6 +719,7 @@ nfqws2 использует стандартный парсер getopt_long_only
   --server=[0|1]                                         ; серверный режим. для обслуживания listener-ов меняются многие аспекты выбора направления и ip/port источника/приемника
   --ipcache-lifetime=<int>                               ; время жизни записей кэша IP в секундах. 0 - без ограничений.
   --ipcache-hostname=[0|1]                               ; 1 или отсутствие аргумента включают кэширование имен хостов для применения в стратегиях нулевой фазы
@@ -35,7 +35,7 @@ index f0f21ecd4b9f5fa7039561a056cbd3e9a768fe19..f296da218515f754f5f6480adb1efd91
   --reasm-disable=[type[,type]]                          ; отключить сборку фрагментов для списка пейлоадов : tls_client_hello quic_initial . без аргумента - отключить reasm для всего.
  
  DESYNC ENGINE INIT:
-@@ -1659,6 +1660,12 @@ ipv6 extension headers и tcp options представляются в форме
+@@ -1715,6 +1716,12 @@ ipv6 extension headers и tcp options представляются в форме
  
  Для tls_client_hello производится обычная сборка пейлоадов последовательных tcp сегментов и объединение их в единый блок reasm_data.
  
@@ -49,10 +49,10 @@ index f0f21ecd4b9f5fa7039561a056cbd3e9a768fe19..f296da218515f754f5f6480adb1efd91
  
  Пока сборка не финализирована, выполняется накопление пакетов во внутреннем буфере без вызовов Lua. Как только она финализирована, происходит перепроигрывание отдельных частей ([replay](#особенности-приема-многопакетных-пейлоадов)). В Lua инстансы приходит диссект каждого задержанного пакета, но при этом устанавливаются поля desync.replay=true, desync.replay_piece, desync.replay_count и desync.replay_piece_last.
 diff --git a/nfq2/desync.c b/nfq2/desync.c
-index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69dec39bf7 100644
+index 6ce1211862012db38018e74e65d2caa82dcbd902..f861d3e028c71db9b78c28386a475f86d5ece066 100644
 --- a/nfq2/desync.c
 +++ b/nfq2/desync.c
-@@ -17,6 +17,7 @@
+@@ -18,6 +18,7 @@
  
  #define TCP_MAX_REASM 16384
  #define UDP_MAX_REASM 16384
@@ -60,7 +60,7 @@ index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69
  
  typedef	struct
  {
-@@ -620,12 +621,57 @@ static void reasm_client_cancel(t_ctrack *ctrack)
+@@ -672,12 +673,57 @@ static void reasm_client_cancel(t_ctrack *ctrack)
  {
  	reasm_client_stop(ctrack, "reassemble session cancelled\n");
  }
@@ -118,7 +118,7 @@ index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69
  static uint8_t ct_new_postnat_fix(const t_ctrack *ctrack, const struct dissect *dis, uint8_t *mod_pkt, size_t *len_mod_pkt)
  {
  #ifdef __linux__
-@@ -777,6 +823,17 @@ static bool ipcache_get_hostname(const struct in_addr *a4, const struct in6_addr
+@@ -834,6 +880,17 @@ static bool ipcache_get_hostname(const struct in_addr *a4, const struct in6_addr
  		*hostname = 0;
  	return *hostname;
  }
@@ -136,7 +136,7 @@ index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69
  static void ipcache_update_ttl(t_ctrack *ctrack, const struct in_addr *a4, const struct in6_addr *a6, const char *iface)
  {
  	// no need to cache ttl in server mode because first packet is incoming
-@@ -1618,6 +1675,21 @@ static uint8_t dpi_desync_tcp_packet_play(
+@@ -1677,6 +1734,21 @@ static uint8_t dpi_desync_tcp_packet_play(
  
  				if (!ReasmIsEmpty(&ps.ctrack->reasm_client))
  				{
@@ -158,7 +158,7 @@ index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69
  					if (rawpacket_queue(&ps.ctrack->delayed, &ps.dst, fwmark, desync_fwmark, ifin, ifout, dis->data_pkt, dis->len_pkt, dis->len_payload, &ps.ctrack->pos, false))
  					{
  						DLOG("DELAY desync until reasm is complete (#%u)\n", rawpacket_queue_count(&ps.ctrack->delayed));
-@@ -1630,8 +1702,30 @@ static uint8_t dpi_desync_tcp_packet_play(
+@@ -1689,8 +1761,30 @@ static uint8_t dpi_desync_tcp_packet_play(
  					}
  					if (ReasmIsFull(&ps.ctrack->reasm_client))
  					{
@@ -190,10 +190,10 @@ index 1eed09112b3a8c706bd34cb5cfb355076bb1da17..a14e594e4545d8da6112f1fd8e733a69
  					return VERDICT_DROP;
  				}
 diff --git a/nfq2/nfqws.c b/nfq2/nfqws.c
-index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc4396491655f11f392 100644
+index 8c881ec64607a633527f9c4b7875f621e5c8dc9e..91dc7696618168a65e9315487cb6ee415a990627 100644
 --- a/nfq2/nfqws.c
 +++ b/nfq2/nfqws.c
-@@ -319,10 +319,8 @@ static int nfq_cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg, struct nfq_da
+@@ -320,10 +320,8 @@ static int nfq_cb(struct nfq_q_handle *qh, struct nfgenmsg *nfmsg, struct nfq_da
  	{
  		len = ilen;
  		modlen = RECONSTRUCT_MAX_SIZE;
@@ -206,7 +206,7 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  		uint8_t verdict = processPacketData(&mark, ifr_in.ifr_name, ifr_out.ifr_name, data, len, cbdata->mod, &modlen);
  		switch (verdict & VERDICT_MASK)
  		{
-@@ -1841,6 +1839,7 @@ static void exithelp(void)
+@@ -1859,6 +1857,7 @@ static void exithelp(void)
  		" --server=[0|1]\t\t\t\t\t\t; change multiple aspects of src/dst ip/port handling for incoming connections\n"
  		" --ipcache-lifetime=<int>\t\t\t\t; time in seconds to keep cached hop count and domain name (default %u). 0 = no expiration\n"
  		" --ipcache-hostname=[0|1]\t\t\t\t; 1 or no argument enables ip->hostname caching\n"
@@ -214,7 +214,7 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  		" --reasm-disable=[type[,type]]\t\t\t\t; disable reasm for these L7 payloads : tls_client_hello quic_initial . if no argument - disable all reasm.\n"
  #ifdef __CYGWIN__
  		"\nWINDIVERT FILTER:\n"
-@@ -2005,6 +2004,7 @@ enum opt_indices {
+@@ -2035,6 +2034,7 @@ enum opt_indices {
  	IDX_SERVER,
  	IDX_IPCACHE_LIFETIME,
  	IDX_IPCACHE_HOSTNAME,
@@ -222,7 +222,7 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  	IDX_REASM_DISABLE,
  #ifdef __linux__
  	IDX_FWMARK,
-@@ -2117,6 +2117,7 @@ static const struct option long_options[] = {
+@@ -2156,6 +2156,7 @@ static const struct option long_options[] = {
  	[IDX_SERVER] = {"server", optional_argument, 0, 0},
  	[IDX_IPCACHE_LIFETIME] = {"ipcache-lifetime", required_argument, 0, 0},
  	[IDX_IPCACHE_HOSTNAME] = {"ipcache-hostname", optional_argument, 0, 0},
@@ -230,7 +230,7 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  	[IDX_REASM_DISABLE] = {"reasm-disable", optional_argument, 0, 0},
  #ifdef __linux__
  	[IDX_FWMARK] = {"fwmark", required_argument, 0, 0},
-@@ -2506,6 +2507,19 @@ int main(int argc, char **argv)
+@@ -2557,6 +2558,19 @@ int main(int argc, char **argv)
  		case IDX_IPCACHE_HOSTNAME:
  			params.cache_hostname = !optarg || atoi(optarg);
  			break;
@@ -250,7 +250,7 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  		case IDX_PAYLOAD_DISABLE:
  			if (optarg)
  			{
-@@ -3416,6 +3430,9 @@ fmark_err:
+@@ -3550,6 +3564,9 @@ fmark_err:
  		ConntrackPoolInit(&params.conntrack, 10, params.ctrack_t_syn, params.ctrack_t_est, params.ctrack_t_fin, params.ctrack_t_udp);
  	}
  	DLOG("ipcache lifetime %us\n", params.ipcache_lifetime);
@@ -261,19 +261,19 @@ index 08bd6fc69477cb744b644910444e2b1c3c624d9f..2f892d2aa8b76ea012b0afc439649165
  #ifdef __linux__
  	result = nfq_main();
 diff --git a/nfq2/params.h b/nfq2/params.h
-index 9193eb161a0a5046e07abc663a6e1e4f588d7146..cb3a5cba3fd4a2156af85ee05bbe53bf4f62c21a 100644
+index 5592ba2e6e11a0966f26561c9eb622052802676f..fb8dc77acd21698d70bdc056b9ac7697f74989ff 100644
 --- a/nfq2/params.h
 +++ b/nfq2/params.h
-@@ -54,6 +54,7 @@ extern const char *fake_http_request_default;
- extern const uint8_t fake_tls_clienthello_default[680];
+@@ -56,6 +56,7 @@ extern const uint8_t fake_tls_clienthello_default[680];
  
  enum log_target { LOG_TARGET_CONSOLE=0, LOG_TARGET_FILE, LOG_TARGET_SYSLOG, LOG_TARGET_ANDROID };
+ enum app_known_status { APP_ANY=0, APP_KNOWN=1, APP_UNKNOWN=2};
 +enum fastpath_workaround_mode { FASTPATH_WORKAROUND_OFF=0, FASTPATH_WORKAROUND_ON, FASTPATH_WORKAROUND_AUTO };
  
  struct desync_profile
  {
-@@ -196,6 +197,8 @@ struct params_s
- 	bool filter_ssid_present;
+@@ -211,6 +212,8 @@ struct params_s
+ 	bool applist_present;
  #endif
  
 +	enum fastpath_workaround_mode fastpath_workaround;
