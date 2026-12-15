@@ -1,3 +1,43 @@
+# iproute2 separates the priority with a tab and may print trailing spaces.
+policy_rules() {
+  local rules
+  rules=$(/opt/sbin/ip "$1" rule show) || return 1
+  printf '%s\n' "$rules" | awk '{$1=$1; print}'
+}
+
+# Use the same priority and table as the selected policy, including its blackhole.
+add_policy_routes() (
+  [ -n "$POLICY_MARK" ] && [ "${POLICY_EXCLUDE:-0}" = 0 ] || return 0
+  set -f
+  mark=$(printf '0x%x' "${POLICY_MARK%%/*}") || return 1
+  processed=$(printf '0x%x' "$((mark | ${MARK_PROCESSED%%/*}))")
+  families=-4
+  [ "${IPV6_ENABLED:-0}" = 0 ] || families="-4 -6"
+  for family in $families; do
+    rules=$(policy_rules "$family") || return 1
+    printf '%s\n' "$rules" | awk -v mark="$mark" '
+      $2 == "from" && $3 == "all" && $4 == "fwmark" && $5 == mark &&
+      ((NF == 7 && $6 == "lookup") || (NF == 6 && $6 == "blackhole")) {
+        print $1 + 0, $6, $7
+      }' | while read -r pref target; do
+      printf '%s\n' "$rules" | grep -Fxq "$pref: from all fwmark $processed iif lo $target" && continue
+      echo "$family $pref $processed $target" >> "$RUNFILE.routes" || return 1
+      /opt/sbin/ip "$family" rule add pref "$pref" fwmark "$processed" iif lo $target || return 1
+    done || return 1
+  done
+)
+
+remove_policy_routes() (
+  [ -f "$RUNFILE.routes" ] || return 0
+  set -f
+  while read -r family pref mark target; do
+    rules=$(policy_rules "$family") || return 1
+    printf '%s\n' "$rules" | grep -Fxq "$pref: from all fwmark $mark iif lo $target" || continue
+    /opt/sbin/ip "$family" rule del pref "$pref" fwmark "$mark" iif lo $target || return 1
+  done < "$RUNFILE.routes"
+  rm -f "$RUNFILE.routes"
+)
+
 start() {
   if is_running; then
     echo 'Service NFQWS2 is already running' >&2
@@ -5,6 +45,7 @@ start() {
   fi
 
   validate_config || return 1
+  remove_policy_routes || return 1
   create_running_config || return 1
   kernel_modules
 
@@ -23,24 +64,22 @@ start() {
     return 1
   fi
 
+  if ! add_policy_routes; then
+    echo 'Failed to install routing rules for the selected policy' >&2
+    stop
+    return 1
+  fi
   start_firewall || return 1
   system_config
 
   echo 'Started NFQWS2 service'
 }
 
-clear_policy_routes() {
-  local rc=0
-  policy_routes -4 clear || rc=1
-  policy_routes -6 clear || rc=1
-  return "$rc"
-}
-
 stop() {
   firewall_stop
 
   if ! is_running; then
-    clear_policy_routes
+    remove_policy_routes || return 1
     remove_running_config
     echo 'Service NFQWS2 is not running' >&2
     return 1
@@ -50,7 +89,7 @@ stop() {
   kill -15 "$PID_SAVED" || return 1
   rm -f "$PIDFILE" || return 1
   remove_running_config
-  clear_policy_routes
+  remove_policy_routes
 }
 
 case "$1" in
@@ -75,7 +114,6 @@ case "$1" in
     ;;
   firewall_stop)
     firewall_stop
-    clear_policy_routes
     ;;
   kernel_modules)
     kernel_modules
