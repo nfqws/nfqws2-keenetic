@@ -411,19 +411,24 @@ _firewall_stop() {
   fi
 }
 
+# Overridden in the Keenetic Entware init script.
+policy_routes() { :; }
+
 firewall_iptables() (
   load_running_config
-  _firewall_start iptables
+  policy_routes -4 apply && _firewall_start iptables
 )
 
 firewall_ip6tables() (
   load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
     _firewall_stop ip6tables
-    return
+    local rc=$?
+    policy_routes -6 clear || return 1
+    return "$rc"
   fi
 
-  _firewall_start ip6tables
+  policy_routes -6 apply && _firewall_start ip6tables
 )
 
 start_firewall() {

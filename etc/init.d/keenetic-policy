@@ -1,0 +1,77 @@
+# The Entware build appends this to S51nfqws2. The processed bit belongs on the
+# packet (NFQUEUE loop prevention), but Keenetic's routing rules match exact marks.
+policy_routes() (
+  set -f
+  family=$1
+  action=$2
+  state="$RUNFILE.rules$family"
+  [ -x /bin/ndmc ] || return 0
+  [ "$action" != clear ] || [ -e "$state.lock" ] || [ -s "$state" ] || return 0
+
+  # NDM can submit nat and mangle callbacks concurrently.
+  exec 9>"$state.lock" || return 1
+  flock -x 9 || return 1
+  if [ "$action" = apply ]; then
+    # A callback may have waited for the lock while the service was stopping.
+    is_running || return 0
+  elif [ ! -s "$state" ]; then
+    return 0
+  fi
+
+  rules=$(/opt/sbin/ip "$family" rule show) || return 1
+  work=$(mktemp -d "$state.XXXXXX") || return 1
+  trap 'rm -rf "$work"' EXIT
+  : > "$work/wanted" && : > "$work/present" || return 1
+
+  # Mirror plain fwmark lookups and terminal rules at their original priorities.
+  # "iif lo" limits the copy to locally generated packets. Keep existing copies
+  # made by the administrator out of the service's ownership file.
+  policy=${POLICY_MARK%%/*}
+  [ -z "$policy" ] || policy=$(printf '0x%x' "$policy") || return 1
+  printf '%s\n' "$rules" | awk -v dir="$work" -v action="$action" \
+      -v policy="$policy" -v exclude="${POLICY_EXCLUDE:-0}" '
+    $1 ~ /^[0-9]+:$/ && $2 == "from" && $3 == "all" && $4 == "fwmark" {
+      pref = $1 + 0
+      mark = $5
+      local_rule = ($6 == "iif" && $7 == "lo")
+      i = local_rule ? 8 : 6
+      if ($i == "lookup" && NF == i + 1) target = "lookup " $(i+1)
+      else if (NF == i && $i ~ /^(blackhole|unreachable|prohibit)$/) target = $i
+      else next
+
+      if (local_rule) {
+        print "priority", pref, "fwmark", mark, "iif lo", target >> (dir "/present")
+      } else if (action == "apply" && mark ~ /^0x[0-9a-f]+$/ && length(mark) <= 9) {
+        if (policy != "" && exclude == 0 && mark != policy) next
+        if (exclude != 0 && mark == policy) next
+        digits = "0000000" substr(mark, 3)
+        marked = "0x4" substr(digits, length(digits)-6)
+        rule = "priority " pref " fwmark " marked " iif lo " target
+        if (!seen[rule]++) print rule >> (dir "/wanted")
+      }
+    }
+  ' || return 1
+
+  touch "$state" || return 1
+  : > "$work/keep" || return 1
+  while IFS= read -r rule; do
+    if ! grep -Fxq "$rule" "$work/present"; then
+      # Record ownership before the kernel change so an interrupted apply can
+      # be retried or rolled back by stop.
+      grep -Fxq "$rule" "$state" || echo "$rule" >> "$state" || return 1
+      /opt/sbin/ip "$family" rule add $rule || return 1
+      echo "$rule" >> "$work/present" || return 1
+    fi
+    if grep -Fxq "$rule" "$state"; then
+      echo "$rule" >> "$work/keep" || return 1
+    fi
+  done < "$work/wanted"
+
+  while IFS= read -r rule; do
+    if ! grep -Fxq "$rule" "$work/wanted" && grep -Fxq "$rule" "$work/present"; then
+      /opt/sbin/ip "$family" rule del $rule || return 1
+    fi
+  done < "$state"
+
+  mv -f "$work/keep" "$state"
+)

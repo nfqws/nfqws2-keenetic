@@ -29,10 +29,18 @@ start() {
   echo 'Started NFQWS2 service'
 }
 
+clear_policy_routes() {
+  local rc=0
+  policy_routes -4 clear || rc=1
+  policy_routes -6 clear || rc=1
+  return "$rc"
+}
+
 stop() {
   firewall_stop
 
   if ! is_running; then
+    clear_policy_routes
     remove_running_config
     echo 'Service NFQWS2 is not running' >&2
     return 1
@@ -42,6 +50,7 @@ stop() {
   kill -15 "$PID_SAVED" || return 1
   rm -f "$PIDFILE" || return 1
   remove_running_config
+  clear_policy_routes
 }
 
 case "$1" in
@@ -66,6 +75,7 @@ case "$1" in
     ;;
   firewall_stop)
     firewall_stop
+    clear_policy_routes
     ;;
   kernel_modules)
     kernel_modules
