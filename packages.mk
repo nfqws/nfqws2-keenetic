@@ -21,11 +21,10 @@ _conffiles:
 		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/conffiles; \
 	fi
 
-ENTWARE_ROUTE_DEP := , ip-full
 _control:
 	echo "Package: nfqws2-keenetic" > out/$(BUILD_DIR)/control/control
 	echo "Version: $(VERSION)" >> out/$(BUILD_DIR)/control/control
-	echo "Depends: iptables, busybox$(if $(filter-out openwrt,$(BUILD_DIR)),$(ENTWARE_ROUTE_DEP))" >> out/$(BUILD_DIR)/control/control
+	echo "Depends: iptables, busybox, ip-full" >> out/$(BUILD_DIR)/control/control
 	echo "Conflicts: tpws-keenetic, nfqws-keenetic" >> out/$(BUILD_DIR)/control/control
 	echo "License: MIT" >> out/$(BUILD_DIR)/control/control
 	echo "Section: net" >> out/$(BUILD_DIR)/control/control
@@ -83,7 +82,7 @@ _startup:
   		cat etc/init.d/openwrt-start etc/init.d/common etc/init.d/openwrt-end > out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d/nfqws2-keenetic; \
   		chmod +x out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d/nfqws2-keenetic; \
 	else \
-		cat etc/init.d/entware-start etc/init.d/common etc/init.d/entware-end > out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d/S51nfqws2; \
+	  	cat etc/init.d/entware-start etc/init.d/common etc/init.d/entware-end > out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d/S51nfqws2; \
 	  	chmod +x out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d/S51nfqws2; \
 	fi
 

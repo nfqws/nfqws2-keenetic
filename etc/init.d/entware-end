@@ -5,24 +5,31 @@ policy_rules() {
   printf '%s\n' "$rules" | awk '{$1=$1; print}'
 }
 
-# Use the same priority and table as the selected policy, including its blackhole.
 add_policy_routes() (
-  [ -n "$POLICY_MARK" ] && [ "${POLICY_EXCLUDE:-0}" = 0 ] || return 0
-  set -f
-  mark=$(printf '0x%x' "${POLICY_MARK%%/*}") || return 1
-  processed=$(printf '0x%x' "$((mark | ${MARK_PROCESSED%%/*}))")
-  families=-4
-  [ "${IPV6_ENABLED:-0}" = 0 ] || families="-4 -6"
-  for family in $families; do
+  [ -n "$POLICY_MARK" ] || return 0
+  [ "${POLICY_EXCLUDE:-0}" = 0 ] || return 0
+
+  policy_mark=$(printf '0x%x' "${POLICY_MARK%%/*}") || return 1
+  packet_mark=$(printf '0x%x' "$((policy_mark | ${MARK_PROCESSED%%/*}))")
+  selector="from all fwmark $policy_mark"
+  set -f  # Split the action into words without expanding table names as globs.
+
+  for family in -4 -6; do
+    if [ "$family" = -6 ] && [ "${IPV6_ENABLED:-0}" = 0 ]; then continue; fi
     rules=$(policy_rules "$family") || return 1
-    printf '%s\n' "$rules" | awk -v mark="$mark" '
-      $2 == "from" && $3 == "all" && $4 == "fwmark" && $5 == mark &&
-      ((NF == 7 && $6 == "lookup") || (NF == 6 && $6 == "blackhole")) {
-        print $1 + 0, $6, $7
-      }' | while read -r pref target; do
-      printf '%s\n' "$rules" | grep -Fxq "$pref: from all fwmark $processed iif lo $target" && continue
-      echo "$family $pref $processed $target" >> "$RUNFILE.routes" || return 1
-      /opt/sbin/ip "$family" rule add pref "$pref" fwmark "$processed" iif lo $target || return 1
+    printf '%s\n' "$rules" | while read -r priority rule; do
+      table=${rule##* }
+      case "$rule" in
+        "$selector lookup $table") action="lookup $table" ;;
+        "$selector blackhole")     action=blackhole ;;
+        *) continue ;;
+      esac
+
+      priority=${priority%:}
+      local_rule="$priority: from all fwmark $packet_mark iif lo $action"
+      printf '%s\n' "$rules" | grep -Fxq "$local_rule" && continue
+      echo "$family $priority $packet_mark $action" >> "$RUNFILE.routes" || return 1
+      /opt/sbin/ip "$family" rule add pref "$priority" fwmark "$packet_mark" iif lo $action || return 1
     done || return 1
   done
 )
