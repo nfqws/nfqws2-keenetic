@@ -5,6 +5,7 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 RUNFILE=$workdir/config
+MARK_PROCESSED=0x40000000/0x40000000
 sed -e 's|\[ -x /bin/ndmc \]|true|' -e 's|/opt/sbin/ip|mock_ip|g' \
   "$repo/etc/init.d/keenetic-policy" > "$workdir/policy"
 . "$workdir/policy"

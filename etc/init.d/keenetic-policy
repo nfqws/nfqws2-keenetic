@@ -1,77 +1,49 @@
-# The Entware build appends this to S51nfqws2. The processed bit belongs on the
-# packet (NFQUEUE loop prevention), but Keenetic's routing rules match exact marks.
 policy_routes() (
   set -f
-  family=$1
-  action=$2
-  state="$RUNFILE.rules$family"
   [ -x /bin/ndmc ] || return 0
-  [ "$action" != clear ] || [ -e "$state.lock" ] || [ -s "$state" ] || return 0
-
-  # NDM can submit nat and mangle callbacks concurrently.
+  family=$1
+  state="$RUNFILE.rules$family"
+  # Serialize the NDM callbacks and keep a list of the rules this service added.
   exec 9>"$state.lock" || return 1
   flock -x 9 || return 1
-  if [ "$action" = apply ]; then
-    # A callback may have waited for the lock while the service was stopping.
+  if [ "$2" = apply ]; then
     is_running || return 0
   elif [ ! -s "$state" ]; then
     return 0
   fi
-
-  rules=$(/opt/sbin/ip "$family" rule show) || return 1
-  work=$(mktemp -d "$state.XXXXXX") || return 1
-  trap 'rm -rf "$work"' EXIT
-  : > "$work/wanted" && : > "$work/present" || return 1
-
-  # Mirror plain fwmark lookups and terminal rules at their original priorities.
-  # "iif lo" limits the copy to locally generated packets. Keep existing copies
-  # made by the administrator out of the service's ownership file.
+  dump=$(/opt/sbin/ip "$family" rule show) || return 1
+  live=$(printf '%s\n' "$dump" | sed -E 's/[[:space:]]+$//; s/^([0-9]+):[[:space:]]+from all /priority \1 /') || return 1
+  touch "$state" && : > "$state.next" || return 1
   policy=${POLICY_MARK%%/*}
   [ -z "$policy" ] || policy=$(printf '0x%x' "$policy") || return 1
-  printf '%s\n' "$rules" | awk -v dir="$work" -v action="$action" \
-      -v policy="$policy" -v exclude="${POLICY_EXCLUDE:-0}" '
-    $1 ~ /^[0-9]+:$/ && $2 == "from" && $3 == "all" && $4 == "fwmark" {
-      pref = $1 + 0
-      mark = $5
-      local_rule = ($6 == "iif" && $7 == "lo")
-      i = local_rule ? 8 : 6
-      if ($i == "lookup" && NF == i + 1) target = "lookup " $(i+1)
-      else if (NF == i && $i ~ /^(blackhole|unreachable|prohibit)$/) target = $i
-      else next
 
-      if (local_rule) {
-        print "priority", pref, "fwmark", mark, "iif lo", target >> (dir "/present")
-      } else if (action == "apply" && mark ~ /^0x[0-9a-f]+$/ && length(mark) <= 9) {
-        if (policy != "" && exclude == 0 && mark != policy) next
-        if (exclude != 0 && mark == policy) next
-        digits = "0000000" substr(mark, 3)
-        marked = "0x4" substr(digits, length(digits)-6)
-        rule = "priority " pref " fwmark " marked " iif lo " target
-        if (!seen[rule]++) print rule >> (dir "/wanted")
-      }
+  # Only simple, exact policy marks need a second rule for a local raw socket.
+  candidates=$(printf '%s\n' "$live" | awk -v mode="$2" -v policy="$policy" -v exclude="${POLICY_EXCLUDE:-0}" '
+    mode == "apply" && $1 == "priority" && $3 == "fwmark" && $4 ~ /^0x[0-9a-f]+$/ && length($4) <= 9 {
+      if (policy != "" && exclude == 0 && $4 != policy) next
+      if (exclude != 0 && $4 == policy) next
+      if ((NF == 6 && $5 == "lookup") || (NF == 5 && $5 ~ /^(blackhole|unreachable|prohibit)$/))
+        print $2, $4, $5, $6
     }
-  ' || return 1
-
-  touch "$state" || return 1
-  : > "$work/keep" || return 1
-  while IFS= read -r rule; do
-    if ! grep -Fxq "$rule" "$work/present"; then
-      # Record ownership before the kernel change so an interrupted apply can
-      # be retried or rolled back by stop.
+  ') || return 1
+  printf '%s\n' "$candidates" | while read -r pref mark target; do
+    [ -n "$pref" ] || continue
+    marked=$(printf '0x%x' "$((mark | ${MARK_PROCESSED%%/*}))")
+    rule="priority $pref fwmark $marked iif lo $target"
+    grep -Fxq "$rule" "$state.next" && continue
+    if printf '%s\n' "$live" | grep -Fxq "$rule"; then
+      grep -Fxq "$rule" "$state" || continue  # Installed by someone else.
+    else
       grep -Fxq "$rule" "$state" || echo "$rule" >> "$state" || return 1
       /opt/sbin/ip "$family" rule add $rule || return 1
-      echo "$rule" >> "$work/present" || return 1
     fi
-    if grep -Fxq "$rule" "$state"; then
-      echo "$rule" >> "$work/keep" || return 1
-    fi
-  done < "$work/wanted"
-
+    echo "$rule" >> "$state.next" || return 1
+  done || return 1
   while IFS= read -r rule; do
-    if ! grep -Fxq "$rule" "$work/wanted" && grep -Fxq "$rule" "$work/present"; then
+    grep -Fxq "$rule" "$state.next" && continue
+    if printf '%s\n' "$live" | grep -Fxq "$rule"; then
       /opt/sbin/ip "$family" rule del $rule || return 1
     fi
   done < "$state"
-
-  mv -f "$work/keep" "$state"
+  mv -f "$state.next" "$state"
 )
