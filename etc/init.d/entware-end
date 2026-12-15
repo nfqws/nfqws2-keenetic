@@ -1,49 +1,27 @@
-# iproute2 separates the priority with a tab and may print trailing spaces.
-policy_rules() {
-  local rules
-  rules=$(/opt/sbin/ip "$1" rule show) || return 1
-  printf '%s\n' "$rules" | awk '{$1=$1; print}'
-}
-
-add_policy_routes() (
-  [ -n "$POLICY_MARK" ] || return 0
-  [ "${POLICY_EXCLUDE:-0}" = 0 ] || return 0
-
-  policy_mark=$(printf '0x%x' "${POLICY_MARK%%/*}") || return 1
-  packet_mark=$(printf '0x%x' "$((policy_mark | ${MARK_PROCESSED%%/*}))")
-  selector="from all fwmark $policy_mark"
-  set -f  # Split the action into words without expanding table names as globs.
-
-  for family in -4 -6; do
-    if [ "$family" = -6 ] && [ "${IPV6_ENABLED:-0}" = 0 ]; then continue; fi
-    rules=$(policy_rules "$family") || return 1
-    printf '%s\n' "$rules" | while read -r priority rule; do
-      table=${rule##* }
-      case "$rule" in
-        "$selector lookup $table") action="lookup $table" ;;
-        "$selector blackhole")     action=blackhole ;;
-        *) continue ;;
-      esac
-
-      priority=${priority%:}
-      local_rule="$priority: from all fwmark $packet_mark iif lo $action"
-      printf '%s\n' "$rules" | grep -Fxq "$local_rule" && continue
-      echo "$family $priority $packet_mark $action" >> "$RUNFILE.routes" || return 1
-      /opt/sbin/ip "$family" rule add pref "$priority" fwmark "$packet_mark" iif lo $action || return 1
-    done || return 1
+# Assign a separate Entware UID to the raw sockets. USER still owns the
+# daemon and its files, even when it is shared with another service.
+prepare_raw_socket_uid() {
+  [ -x /bin/ndmc ] || return 0
+  modprobe -q xt_owner 2>/dev/null || :
+  local cmd
+  for cmd in iptables ip6tables; do
+    [ "$cmd" = ip6tables ] && [ "${IPV6_ENABLED:-0}" = 0 ] && continue
+    if ! "$cmd" -m owner -h >/dev/null 2>&1 || ! grep -qx owner "/proc/net/${cmd%tables}_tables_matches"; then
+      echo "xt_owner unavailable for $cmd; using the default nfqws2 socket mark" >&2
+      return 0
+    fi
   done
-)
 
-remove_policy_routes() (
-  [ -f "$RUNFILE.routes" ] || return 0
-  set -f
-  while read -r family pref mark target; do
-    rules=$(policy_rules "$family") || return 1
-    printf '%s\n' "$rules" | grep -Fxq "$pref: from all fwmark $mark iif lo $target" || continue
-    /opt/sbin/ip "$family" rule del pref "$pref" fwmark "$mark" iif lo $target || return 1
-  done < "$RUNFILE.routes"
-  rm -f "$RUNFILE.routes"
-)
+  if ! /opt/bin/busybox id -u nfqws2 >/dev/null 2>&1; then
+    /opt/bin/busybox adduser -S -D -H -G "$(/opt/bin/busybox id -gn nobody)" -s /bin/false nfqws2 || return 1
+  fi
+  RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2) || return 1
+  case "$RAW_SOCKET_UID" in ''|0|65534|*[!0-9]*) return 1 ;; esac
+  awk -F: -v uid="$RAW_SOCKET_UID" '$3 == uid && $1 != "nfqws2" {exit 1}' /etc/passwd /opt/etc/passwd || {
+    echo "UID $RAW_SOCKET_UID is already used by another account" >&2
+    return 1
+  }
+}
 
 start() {
   if is_running; then
@@ -52,9 +30,12 @@ start() {
   fi
 
   validate_config || return 1
-  remove_policy_routes || return 1
-  create_running_config || return 1
   kernel_modules
+  if ! prepare_raw_socket_uid; then
+    echo 'Could not reserve a separate UID for nfqws2 raw sockets; using the default socket mark' >&2
+    RAW_SOCKET_UID=
+  fi
+  create_running_config || return 1
 
   if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args); then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
@@ -71,11 +52,6 @@ start() {
     return 1
   fi
 
-  if ! add_policy_routes; then
-    echo 'Failed to install routing rules for the selected policy' >&2
-    stop
-    return 1
-  fi
   start_firewall || return 1
   system_config
 
@@ -86,7 +62,6 @@ stop() {
   firewall_stop
 
   if ! is_running; then
-    remove_policy_routes || return 1
     remove_running_config
     echo 'Service NFQWS2 is not running' >&2
     return 1
@@ -96,7 +71,6 @@ stop() {
   kill -15 "$PID_SAVED" || return 1
   rm -f "$PIDFILE" || return 1
   remove_running_config
-  remove_policy_routes
 }
 
 case "$1" in

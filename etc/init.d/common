@@ -1,5 +1,6 @@
 # Keenetic policy mark
 POLICY_MARK=
+RAW_SOCKET_UID=
 # Marks for excluded packets
 MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
@@ -135,6 +136,7 @@ POLICY_NAME=$quoted_policy
 POLICY_EXCLUDE=$POLICY_EXCLUDE
 POLICY_MARK="$POLICY_MARK"
 NFQUEUE_NUM=$NFQUEUE_NUM
+RAW_SOCKET_UID=$RAW_SOCKET_UID
 EOF
     chmod +r "$tmp" &&
     mv -f "$tmp" "$RUNFILE" || {
@@ -228,6 +230,10 @@ _startup_args() {
 
   local args="--user=$USER --qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
 
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    args="$args --raw-socket-uid=$RAW_SOCKET_UID"
+  fi
+
   # Fix bind multiple interfaces
   local iface_count=$(echo $ISP_INTERFACE | wc -w)
   if [ "$iface_count" -gt "1" ]; then
@@ -310,6 +316,11 @@ _firewall_start() {
   $CMD -w -t mangle -N $IPT_GROUP_POST 2>/dev/null
   $CMD -w -t mangle -F $IPT_GROUP_POST || rc=1
   $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || $CMD -w -t mangle -A POSTROUTING -j $IPT_GROUP_POST || rc=1
+
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    # The kernel has selected the route. Mark generated packets before NFQUEUE.
+    $CMD -w -t mangle -A $IPT_GROUP_POST -m owner --uid-owner "$RAW_SOCKET_UID" -j MARK --or-mark "${MARK_PROCESSED%%/*}" || return 1
+  fi
 
   if [ "$CMD" = "iptables" ]; then
     $CMD -w -t nat -N $IPT_GROUP_NAT 2>/dev/null
