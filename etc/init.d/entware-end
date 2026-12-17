@@ -12,6 +12,7 @@ start() {
       RAW_SOCKET_UID=
       echo 'Warning: no dedicated nfqws2 account; using the default socket mark' >&2
     else
+      # --user looks in /etc/passwd; Entware creates nfqws2 in /opt/etc/passwd.
       identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
     fi
   fi
