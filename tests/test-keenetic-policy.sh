@@ -30,7 +30,7 @@ case " $(_startup_args) " in *' --raw-socket-uid='*) exit 1 ;; esac
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1
-# The first free Entware UID may already belong to a firmware service.
+# Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
   sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
@@ -53,13 +53,21 @@ chmod +x "$work/busybox"
 echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
 echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
-test "$(raw_socket_uid)" = 2
-echo 'another-service:x:2:1::/:/bin/false' >> "$work/firmware"
+test "$(raw_socket_uid)" = 21984
+echo 'another-service:x:21984:1::/:/bin/false' >> "$work/firmware"
 if raw_socket_uid; then exit 1; fi
+echo 'nfqws2-21983:x:42:1::/:/bin/false' >> "$work/entware"
+echo 'entware-service:x:21982:1::/:/bin/false' >> "$work/entware"
 install_raw_socket_user
-grep -qx 'nfqws2-3:x:3:1::/:/bin/false' "$work/entware"
-test "$(raw_socket_uid)" = 3
+grep -qx 'nfqws2-21981:x:21981:1::/:/bin/false' "$work/entware"
+test "$(raw_socket_uid)" = 21981
 cp "$work/entware" "$work/before"
 install_raw_socket_user
 cmp "$work/before" "$work/entware"
+
+# Preserve accounts created by older packages with a different UID.
+echo 'nfqws2:x:2:1::/:/bin/false' > "$work/entware"
+install_raw_socket_user
+test "$(raw_socket_uid)" = 2
+test "$(wc -l < "$work/entware")" -eq 1
 echo 'Keenetic raw socket routing checks passed'

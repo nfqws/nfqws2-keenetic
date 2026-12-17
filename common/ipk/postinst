@@ -70,32 +70,30 @@ install_config_func() {
 }
 
 install_raw_socket_user() {
-  local bb=/opt/bin/busybox account
+  local name uid group fallback=0
+  [ -r /etc/passwd ] && [ -r /opt/etc/passwd ] || return 1
 
-  # Firmware and Entware share kernel UIDs even with separate passwd files.
-  account=$(awk -F: '
-    {
-      uid = $3 + 0
-      names[$1] = 1
-      if (uid in owner && owner[uid] != $1) shared[uid] = 1
-      owner[uid] = $1
-      if (FILENAME == ARGV[2] && $3 ~ /^[0-9]+$/ && ($1 == "nfqws2" || $1 == ("nfqws2-" uid))) existing[uid] = 1
-    }
-    END {
-      # Empty output means Entware already has a dedicated account.
-      for (uid in existing)
-        if (uid + 0 > 0 && uid + 0 < 4294967295 && uid != 65534 && !shared[uid]) exit
+  # Reuse an Entware account if no other user has its UID.
+  for name in nfqws2 $(awk -F: '$3 ~ /^[0-9]+$/ && $1 == ("nfqws2-" $3) { print $1 }' /opt/etc/passwd); do
+    uid=$(/opt/bin/busybox id -u "$name" 2>/dev/null) || continue
+    case "$uid" in 0|65534|4294967295) continue ;; esac
+    awk -F: -v uid="$uid" -v name="$name" '$3 == uid && $1 != name { exit 1 }' /etc/passwd /opt/etc/passwd && return 0
+  done
 
-      for (uid = 1; uid <= 999; uid++) {
-        name = ("nfqws2" in names) ? "nfqws2-" uid : "nfqws2"
-        if (!(uid in owner) && !(name in names)) { print name, uid; exit }
-      }
-      exit 1
-    }
-  ' /etc/passwd /opt/etc/passwd) || return 1
-  [ -n "$account" ] || return 0
-  set -- $account
-  "$bb" adduser -S -D -H -u "$2" -G "$("$bb" id -gn nobody)" -s /bin/false "$1"
+  # Prefer a UID outside the low range commonly used by firmware accounts.
+  grep -q '^nfqws2:' /etc/passwd /opt/etc/passwd && fallback=1
+  group=$(/opt/bin/busybox id -gn nobody) || return 1
+  uid=21984
+  while [ "$uid" -gt 0 ]; do
+    name=nfqws2
+    if [ "$fallback" = 1 ]; then name="nfqws2-$uid"; fi
+    if awk -F: -v uid="$uid" -v name="$name" '$3 == uid || $1 == name { exit 1 }' /etc/passwd /opt/etc/passwd; then
+      /opt/bin/busybox adduser -S -D -H -u "$uid" -G "$group" -s /bin/false "$name"
+      return $?
+    fi
+    uid=$((uid - 1))
+  done
+  return 1
 }
 
 install_binary_func() {
