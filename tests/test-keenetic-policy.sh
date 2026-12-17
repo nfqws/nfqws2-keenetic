@@ -38,7 +38,7 @@ firewall_iptables
 # Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
-  sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
+  sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/etc/group#$work/entware-groups#g" -e "s#/etc/group#$work/firmware-groups#g" -e "s#/opt/bin/busybox#$work/busybox#g"
 }
 sed '/^case "\$1" in/,$d' "$repo/etc/init.d/entware-end" | fixture_paths | sed "s#/bin/ndmc#$work/busybox#g" > "$work/lookup"
 . "$work/lookup"
@@ -49,17 +49,31 @@ cat > "$work/busybox" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
   'id -u') awk -F: -v name="$3" '$1 == name { print $3; found=1 } END { exit !found }' "$account_root/entware" ;;
-  'id -g') echo 65534 ;;
-  'id -gn') echo nogroup ;;
-  'adduser -S') shift 5; uid=$1; shift 5; echo "$1:x:$uid:65534::/:/bin/false" >> "$account_root/entware" ;;
+  'id -g') awk -F: -v name="$3" '$1 == name { print $4; found=1 } END { exit !found }' "$account_root/entware" ;;
+  'adduser -D')
+    [ "$*" = "adduser -D -H -u $5 -s /bin/false nfqws2" ] || exit 1
+    echo "nfqws2:x:$5:$5::/:/bin/false" >> "$account_root/entware" ;;
   *) exit 1 ;;
 esac
 EOF
 chmod +x "$work/busybox"
+: > "$work/entware-groups"
+: > "$work/firmware-groups"
 echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
 echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
 test "$("$work/busybox" id -u nfqws2)" = 21984
+
+# Skip group IDs in either database and primary GIDs without a group entry.
+echo 'vpn:x:21984:' > "$work/firmware-groups"
+echo 'proxy:x:21983:' > "$work/entware-groups"
+echo 'vpn:x:1:21982::/:/bin/false' > "$work/firmware"
+: > "$work/entware"
+install_raw_socket_user
+test "$("$work/busybox" id -g nfqws2)" = 21981
+: > "$work/firmware-groups"
+: > "$work/entware-groups"
+: > "$work/firmware"
 
 # The firmware may use the same name. Only its numeric UID is occupied.
 echo 'nfqws2:x:21984:1::/:/bin/false' >> "$work/firmware"
@@ -85,7 +99,7 @@ cmp "$work/before" "$work/entware"
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
   grep -qx 'RAW_SOCKET_UID=21982' "$RUNFILE"
-  grep -q -- '--uid=21982:65534' "$PIDFILE"
+  grep -q -- '--uid=21982:21982' "$PIDFILE"
   grep -q -- '--uid-owner 21982' "$work/rules"
 
   rm "$PIDFILE"
