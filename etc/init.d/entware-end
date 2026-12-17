@@ -16,12 +16,11 @@ start() {
       identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
     fi
   fi
-  set -- $(_startup_args)
-  validate_config "$@" || return 1
+  validate_config || return 1
   create_running_config || return 1
   kernel_modules
 
-  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$identity" "$@"; then
+  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$identity" $(_startup_args); then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
     return 1
   fi

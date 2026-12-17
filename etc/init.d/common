@@ -104,7 +104,8 @@ validate_config() {
   if [ -n "$RAW_SOCKET_UID" ]; then
     local opt
     # getopt_long_only also accepts one dash and unambiguous prefixes.
-    for opt do
+    for opt in $NFQWS_BASE_ARGS $NFQWS_ARGS_CUSTOM $NFQWS_ARGS_UDP $NFQWS_ARGS_QUIC \
+               $NFQWS_ARGS_IPSET $NFQWS_ARGS $NFQWS_EXTRA_ARGS; do
       case "${opt%%=*}" in
         --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
           echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
