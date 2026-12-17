@@ -53,21 +53,20 @@ chmod +x "$work/busybox"
 echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
 echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
-test "$(raw_socket_uid)" = 21984
+test "$("$work/busybox" id -u nfqws2)" = 21984
 
 # The firmware may use the same name. Only its numeric UID is occupied.
 echo 'nfqws2:x:21984:1::/:/bin/false' >> "$work/firmware"
 echo 'entware-service:x:21983:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
-test "$(raw_socket_uid)" = 21982
+test "$("$work/busybox" id -u nfqws2)" = 21982
 
 # A later collision does not change accounts, even if a legacy suffix exists.
 echo 'another-service:x:21982:1::/:/bin/false' >> "$work/firmware"
 echo 'nfqws2-21981:x:21981:1::/:/bin/false' >> "$work/entware"
 cp "$work/entware" "$work/before"
-install_raw_socket_user
+if install_raw_socket_user; then exit 1; fi
 cmp "$work/before" "$work/entware"
-if raw_socket_uid; then exit 1; fi
 
 (
   PIDFILE="$work/pid"
@@ -77,6 +76,14 @@ if raw_socket_uid; then exit 1; fi
   kernel_modules() { :; }
   system_config() { :; }
   start_firewall() { firewall_iptables; }
+  : > "$work/rules"
+  start > "$work/output" 2> "$work/warning"
+  grep -qx 'RAW_SOCKET_UID=21982' "$RUNFILE"
+  grep -q -- '--raw-socket-uid=21982' "$PIDFILE"
+  grep -q -- '--uid-owner 21982' "$work/rules"
+
+  rm "$PIDFILE"
+  : > "$work/entware"
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
   grep -q 'using the default socket mark' "$work/warning"
@@ -89,7 +96,7 @@ if raw_socket_uid; then exit 1; fi
 awk 'BEGIN { for (i=21976; i<=21984; i++) print "service-" i ":x:" i ":1::/:/bin/false" }' > "$work/firmware"
 : > "$work/entware"
 install_raw_socket_user
-test "$(raw_socket_uid)" = 21975
+test "$("$work/busybox" id -u nfqws2)" = 21975
 : > "$work/entware"
 echo 'last-service:x:21975:1::/:/bin/false' >> "$work/firmware"
 if install_raw_socket_user; then exit 1; fi
@@ -98,6 +105,6 @@ test ! -s "$work/entware"
 # Preserve accounts created by older packages with a different UID.
 echo 'nfqws2:x:2:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
-test "$(raw_socket_uid)" = 2
+test "$("$work/busybox" id -u nfqws2)" = 2
 test "$(wc -l < "$work/entware")" -eq 1
 echo 'Keenetic raw socket routing checks passed'
