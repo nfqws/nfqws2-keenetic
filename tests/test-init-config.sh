@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CONFFILE="$work/config"
 : > "$CONFFILE"
+export USER=root
 . "$repo/etc/init.d/common"
 
 reset_args() {
@@ -38,19 +39,23 @@ reset_args
 NFQWS_ARGS_CUSTOM='--filter-tcp=80 --new --filter-tcp=443'
 validate_config
 
-USER=test
 NFQUEUE_NUM=300
 ISP_INTERFACE=eth0
 LOG_DEBUG_PATH=
 for LOG_LEVEL in '' 0 1; do
   args=$(_startup_args 2> "$work/error")
   test ! -s "$work/error" || { cat "$work/error" >&2; exit 1; }
+  case " $args " in *" --user="*|*" --uid="*) exit 1 ;; esac
   expected=
   if [ "$LOG_LEVEL" = 1 ]; then expected=--debug=syslog; fi
   debug=$(printf '%s\n' "$args" | tr ' ' '\n' | sed -n '/^--debug/p')
   test "$debug" = "$expected" || { echo "LOG_LEVEL='$LOG_LEVEL': expected '$expected', got '$debug'" >&2; exit 1; }
 done
 
+for name in NFQWS_BASE_ARGS NFQWS_ARGS_CUSTOM NFQWS_ARGS_UDP NFQWS_ARGS_QUIC NFQWS_ARGS_IPSET NFQWS_ARGS NFQWS_EXTRA_ARGS; do
+  if (export "$name=--uid=42:42"; RAW_SOCKET_UID=1234; validate_config) 2> "$work/error"; then exit 1; fi
+  grep -q 'Remove --user/--uid' "$work/error"
+done
 printf '%s\n' 'Config validation checks passed'
 
 RUNFILE="$work/snapshot"

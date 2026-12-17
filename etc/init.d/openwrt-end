@@ -19,7 +19,7 @@ start_service() {
   kernel_modules
 
   procd_open_instance
-  procd_set_param command $NFQWS_BIN $(_startup_args)
+  procd_set_param command $NFQWS_BIN --user=nobody $(_startup_args)
   procd_set_param pidfile $PIDFILE
   procd_set_param stdout 1
   procd_set_param stderr 1
