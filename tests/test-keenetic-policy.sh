@@ -3,7 +3,9 @@ set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-CONFFILE="$repo/etc/nfqws2/nfqws2.conf"
+CONFFILE="$work/nfqws2.conf"
+cp "$repo/etc/nfqws2/nfqws2.conf" "$CONFFILE"
+echo 'USER=proxy' >> "$CONFFILE"  # Legacy setting must not select the daemon identity.
 . "$repo/etc/init.d/common"
 RUNFILE="$work/config"
 RAW_SOCKET_UID=1234
@@ -36,7 +38,7 @@ firewall_iptables
 # Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
-  sed -e "s#/opt/etc/shadow#$work/shadow#g" -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
+  sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
 }
 sed '/^case "\$1" in/,$d' "$repo/etc/init.d/entware-end" | fixture_paths | sed "s#/bin/ndmc#$work/busybox#g" > "$work/lookup"
 . "$work/lookup"
@@ -87,13 +89,6 @@ cmp "$work/before" "$work/entware"
   grep -q -- '--uid-owner 21982' "$work/rules"
 
   rm "$PIDFILE"
-  USER=custom
-  start >/dev/null
-  grep -q -- '--user=custom' "$PIDFILE"
-  grep -qx 'RAW_SOCKET_UID=' "$RUNFILE"
-
-  rm "$PIDFILE"
-  USER=nobody
   : > "$work/entware"
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
@@ -119,13 +114,4 @@ echo 'nfqws2:x:2:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
 test "$("$work/busybox" id -u nfqws2)" = 2
 test "$(wc -l < "$work/entware")" -eq 1
-# Keenetic can point shadow at passwd. Keep the link and write one locked passwd entry.
-ln -s "$work/entware" "$work/shadow"
-: > "$work/firmware"
-echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
-install_raw_socket_user
-install_raw_socket_user
-test -L "$work/shadow"
-test "$(wc -l < "$work/entware")" -eq 2
-grep -Fxq 'nfqws2:*:21984:65534::/opt/home/nfqws2:/bin/false' "$work/entware"
 echo 'Keenetic raw socket routing checks passed'

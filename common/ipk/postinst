@@ -81,13 +81,6 @@ install_raw_socket_user() {
       exit 1
     }
   ' /etc/passwd /opt/etc/passwd) || return 1
-  if [ /opt/etc/shadow -ef /opt/etc/passwd ]; then
-    # BusyBox adduser would overwrite its passwd entry with a nine-field shadow entry.
-    grep -q '^nfqws2:' /opt/etc/passwd && return 1
-    group=$(/opt/bin/busybox id -g nobody) || return 1
-    printf 'nfqws2:*:%s:%s::/opt/home/nfqws2:/bin/false\n' "$uid" "$group" >> /opt/etc/passwd
-    return $?
-  fi
   group=$(/opt/bin/busybox id -gn nobody) || return 1
   /opt/bin/busybox adduser -S -D -H -u "$uid" -G "$group" -s /bin/false nfqws2
 }

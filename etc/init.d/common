@@ -11,8 +11,6 @@ IPT_GROUP_POST="nfqws_post"
 IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
-# Ignore the caller's login name; older configs may set the daemon user explicitly.
-USER=nobody
 . "$CONFFILE"
 
 load_running_config() {
@@ -231,7 +229,7 @@ _startup_args() {
     *) fastpath_workaround="--fastpath-workaround=auto" ;;
   esac
 
-  local identity="--user=$USER"
+  local identity="--user=nobody"
   if [ -n "$RAW_SOCKET_UID" ]; then
     identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
   fi

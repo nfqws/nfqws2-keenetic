@@ -8,7 +8,6 @@ CONFFILE="$work/config"
 : > "$CONFFILE"
 export USER=root
 . "$repo/etc/init.d/common"
-test "$USER" = nobody
 
 reset_args() {
   NFQWS_BASE_ARGS=
@@ -40,13 +39,13 @@ reset_args
 NFQWS_ARGS_CUSTOM='--filter-tcp=80 --new --filter-tcp=443'
 validate_config
 
-USER=test
 NFQUEUE_NUM=300
 ISP_INTERFACE=eth0
 LOG_DEBUG_PATH=
 for LOG_LEVEL in '' 0 1; do
   args=$(_startup_args 2> "$work/error")
   test ! -s "$work/error" || { cat "$work/error" >&2; exit 1; }
+  case " $args " in *" --user=nobody "*) ;; *) exit 1 ;; esac
   expected=
   if [ "$LOG_LEVEL" = 1 ]; then expected=--debug=syslog; fi
   debug=$(printf '%s\n' "$args" | tr ' ' '\n' | sed -n '/^--debug/p')
