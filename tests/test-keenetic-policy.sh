@@ -55,8 +55,8 @@ echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
 test "$(raw_socket_uid)" = 21984
 
-# A fresh install skips UIDs occupied in either database and keeps the same name.
-echo 'firmware-service:x:21984:1::/:/bin/false' >> "$work/firmware"
+# The firmware may use the same name. Only its numeric UID is occupied.
+echo 'nfqws2:x:21984:1::/:/bin/false' >> "$work/firmware"
 echo 'entware-service:x:21983:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
 test "$(raw_socket_uid)" = 21982

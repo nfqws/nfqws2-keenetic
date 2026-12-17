@@ -73,7 +73,6 @@ install_raw_socket_user() {
   local uid group
   [ -r /etc/passwd ] && [ -r /opt/etc/passwd ] || return 1
   grep -q '^nfqws2:' /opt/etc/passwd && return 0
-  grep -q '^nfqws2:' /etc/passwd && return 1
 
   uid=$(awk -F: '
     { used[$3 + 0] = 1 }
