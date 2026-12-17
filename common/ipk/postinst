@@ -72,7 +72,6 @@ install_config_func() {
 install_raw_socket_user() {
   local uid group
   /opt/bin/busybox id -u nfqws2 >/dev/null 2>&1 && return 0
-  [ -r /etc/passwd ] && [ -r /opt/etc/passwd ] || return 1
 
   uid=$(awk -F: '
     { used[$3 + 0] = 1 }
