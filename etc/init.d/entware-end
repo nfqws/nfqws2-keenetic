@@ -1,17 +1,3 @@
-load_raw_socket_uid() {
-  local uid
-  RAW_SOCKET_UID=
-  uid=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) || return 1
-
-  # Firmware and Entware may have separate passwd files but share kernel UIDs.
-  case "$uid" in ''|0|65534|*[!0-9]*) return 1 ;; esac
-  awk -F: -v uid="$uid" '$3 == uid && $1 != "nfqws2" {exit 1}' /etc/passwd /opt/etc/passwd || {
-    echo "UID $uid is already used by another account" >&2
-    return 1
-  }
-  RAW_SOCKET_UID=$uid
-}
-
 start() {
   if is_running; then
     echo 'Service NFQWS2 is already running' >&2
@@ -21,7 +7,10 @@ start() {
   validate_config || return 1
   kernel_modules
   if [ -x /bin/ndmc ]; then
-    load_raw_socket_uid || echo 'No dedicated raw socket UID available; using the default socket mark' >&2
+    RAW_SOCKET_UID=$(awk -f /opt/lib/nfqws2/raw-socket-user.awk /etc/passwd entware=1 /opt/etc/passwd) || {
+      RAW_SOCKET_UID=
+      echo 'No dedicated raw socket UID available; using the default socket mark' >&2
+    }
   fi
   create_running_config || return 1
 

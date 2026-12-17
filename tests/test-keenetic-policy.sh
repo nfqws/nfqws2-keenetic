@@ -30,4 +30,17 @@ case " $(_startup_args) " in *' --raw-socket-uid='*) exit 1 ;; esac
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1
+# The first free Entware UID may already belong to a firmware service.
+select_account() {
+  awk -v install="$1" -f "$repo/common/raw-socket-user.awk" "$work/firmware" entware=1 "$work/entware"
+}
+echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
+echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
+test "$(select_account 1)" = 'nfqws2 2'
+echo 'nfqws2:x:1:1::/:/bin/false' >> "$work/entware"
+if select_account 0; then exit 1; fi
+test "$(select_account 1)" = 'nfqws2-2 2'
+echo 'nfqws2-2:x:2:1::/:/bin/false' >> "$work/entware"
+test "$(select_account 0)" = 2
+test "$(select_account 1)" = 'nfqws2-2 2'
 echo 'Keenetic raw socket routing checks passed'

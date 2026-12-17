@@ -104,6 +104,7 @@ _ipk:
 	make _startup
 
 	@if [[ "$(BUILD_DIR)" != "openwrt" ]]; then \
+		install -Dm644 common/raw-socket-user.awk out/$(BUILD_DIR)/data$(ROOT_DIR)/lib/nfqws2/raw-socket-user.awk && \
 		cp -r etc/ndm out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/ndm; \
 	fi
 

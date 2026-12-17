@@ -69,6 +69,16 @@ install_config_func() {
   fi
 }
 
+install_raw_socket_user() {
+  local bb=/opt/bin/busybox account
+  account=$(awk -v install=1 -f /opt/lib/nfqws2/raw-socket-user.awk /etc/passwd entware=1 /opt/etc/passwd) || return 1
+  # The selector returns a package account name and a numeric UID.
+  set -- $account
+  if ! "$bb" id -u "$1" >/dev/null 2>&1; then
+    "$bb" adduser -S -D -H -u "$2" -G "$("$bb" id -gn nobody)" -s /bin/false "$1"
+  fi
+}
+
 install_binary_func() {
   local OPKG_CONF="/opt/etc/opkg.conf"
   local OWRT_FEEDS="/opt/etc/opkg/distfeeds.conf"
@@ -128,11 +138,7 @@ fi
 install_config_func
 
 if [ "$PACKAGE_FORMAT" = entware ] && [ -x /bin/ndmc ]; then
-  bb=/opt/bin/busybox
-  if ! "$bb" id -u nfqws2 >/dev/null 2>&1; then
-    "$bb" adduser -S -D -H -G "$("$bb" id -gn nobody)" -s /bin/false nfqws2 ||
-      echo 'Could not create the nfqws2 raw socket user' >&2
-  fi
+  install_raw_socket_user || echo 'Could not reserve a dedicated nfqws2 socket UID' >&2
 fi
 
 if [ -f "$INIT_SCRIPT" ]; then
