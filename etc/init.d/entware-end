@@ -1,10 +1,7 @@
-prepare_raw_socket_uid() {
-  local bb=/opt/bin/busybox uid
+load_raw_socket_uid() {
+  local uid
   RAW_SOCKET_UID=
-  if ! uid=$("$bb" id -u nfqws2 2>/dev/null); then
-    "$bb" adduser -S -D -H -G "$("$bb" id -gn nobody)" -s /bin/false nfqws2 || return 1
-    uid=$("$bb" id -u nfqws2) || return 1
-  fi
+  uid=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) || return 1
 
   # Firmware and Entware may have separate passwd files but share kernel UIDs.
   case "$uid" in ''|0|65534|*[!0-9]*) return 1 ;; esac
@@ -24,7 +21,7 @@ start() {
   validate_config || return 1
   kernel_modules
   if [ -x /bin/ndmc ]; then
-    prepare_raw_socket_uid || echo 'Could not reserve a raw socket UID; using the default socket mark' >&2
+    load_raw_socket_uid || echo 'No dedicated raw socket UID available; using the default socket mark' >&2
   fi
   create_running_config || return 1
 

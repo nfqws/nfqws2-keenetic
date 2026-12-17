@@ -127,6 +127,14 @@ fi
 # Install configuration
 install_config_func
 
+if [ "$PACKAGE_FORMAT" = entware ] && [ -x /bin/ndmc ]; then
+  bb=/opt/bin/busybox
+  if ! "$bb" id -u nfqws2 >/dev/null 2>&1; then
+    "$bb" adduser -S -D -H -G "$("$bb" id -gn nobody)" -s /bin/false nfqws2 ||
+      echo 'Could not create the nfqws2 raw socket user' >&2
+  fi
+fi
+
 if [ -f "$INIT_SCRIPT" ]; then
   if [ "$PACKAGE_FORMAT" = apk ] && [ "${PKG_UPGRADE:-0}" = 1 ]; then
     "$INIT_SCRIPT" enabled || exit 0
