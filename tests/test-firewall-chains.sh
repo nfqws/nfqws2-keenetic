@@ -118,13 +118,6 @@ entware_action() (
   kernel_modules() { :; }
   . "$repo/etc/init.d/entware-end"
 )
-# A delayed hook cannot change the rules or stop a replacement process.
-echo 222 > "$PIDFILE"
-for action in firewall_iptables stop; do
-  entware_action "$action" 111 || fail 'stale hook failed'
-done
-test ! -s "$work/commands" && test "$(cat "$PIDFILE")" = 222 || fail 'stale hook touched the new instance'
-rm "$PIDFILE"
 echo 'IPV6_ENABLED=1' > "$RUNFILE"
 entware_action firewall_ip6tables || fail 'failed to install the previous IPv6 rules'
 jump="$work/state/ip6tables:mangle:INPUT:$IPT_GROUP_PRE"

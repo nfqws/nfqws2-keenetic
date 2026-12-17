@@ -55,38 +55,37 @@ sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
     -e "s|NFQWS_BIN=\"/opt/usr/bin/nfqws2\"|NFQWS_BIN=\"$SELF_ARGV0\"|" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 fake_apply() {
-  test "$2" = "$$" || exit 1
-  if [ "$1" = stop ]; then touch "$work/stopped"; return 0; fi
   printf '%s\n' "$*" >> "$work/attempts"
   n=$(wc -l < "$work/attempts")
   [ "$n" -gt "$failures" ] && return 0
   return 7
 }
+logger() { printf '%s\n' "$*" >> "$work/log"; }
 sleep() { echo "$*" >> "$work/sleeps"; }
 for failures in 0 2 5; do
   : > "$work/attempts"
   : > "$work/sleeps"
+  : > "$work/log"
   rc=0
   # Production entrypoint does not use errexit.
   (set +e; table=mangle; type=iptables; . "$work/hook") || rc=$?
   if [ "$failures" -eq 5 ]; then
     test "$rc" -eq 7
-    test -f "$work/stopped"
+    test "$(cat "$work/log")" = "-p daemon.err -t nfqws2 Failed to restore iptables rules after 5 attempts"
     attempts=5 pauses=4
   else
     test "$rc" -eq 0
-    test ! -e "$work/stopped"
+    test ! -s "$work/log"
     attempts=$((failures + 1)) pauses=$failures
   fi
+  test "$(grep -c "^firewall_iptables$" "$work/attempts")" -eq "$attempts"
   test "$(wc -l < "$work/attempts")" -eq "$attempts"
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
 done
 # A retry for an old instance must not stop or reconfigure its replacement.
-rm "$work/stopped"
 : > "$work/attempts"
 (sleep() { echo 12345 > "$work/pid"; }; set +e; table=mangle; type=iptables; . "$work/hook") || :
 test "$(wc -l < "$work/attempts")" -eq 1
-test ! -e "$work/stopped"
 : > "$work/attempts"
 run_skipped_hook() (
   set +e

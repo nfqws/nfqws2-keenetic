@@ -18,7 +18,7 @@ start() {
   create_running_config || return 1
   kernel_modules
 
-  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$@" 9>&-; then
+  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$@"; then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
     return 1
   fi
@@ -53,15 +53,6 @@ stop() {
   rm -f "$PIDFILE" || return 1
   remove_running_config
 }
-
-case "$1" in
-  start|stop|restart|firewall_*)
-    exec 9>>"$PIDFILE.lock" || exit 1
-    flock 9 || exit 1
-    # NDM passes the PID that triggered the hook. Skip stale requests under the lock.
-    if [ -n "${2:-}" ] && [ "$(cat "$PIDFILE" 2>/dev/null)" != "$2" ]; then exit 0; fi
-    ;;
-esac
 
 case "$1" in
   start)
