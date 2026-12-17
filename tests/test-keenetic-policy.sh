@@ -65,7 +65,7 @@ test "$("$work/busybox" id -u nfqws2)" = 21982
 echo 'another-service:x:21982:1::/:/bin/false' >> "$work/firmware"
 echo 'nfqws2-21981:x:21981:1::/:/bin/false' >> "$work/entware"
 cp "$work/entware" "$work/before"
-if install_raw_socket_user; then exit 1; fi
+install_raw_socket_user
 cmp "$work/before" "$work/entware"
 
 (
