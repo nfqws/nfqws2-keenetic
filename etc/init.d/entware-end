@@ -5,7 +5,6 @@ start() {
   fi
 
   validate_config || return 1
-  kernel_modules
   if [ -x /bin/ndmc ]; then
     RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) || {
       RAW_SOCKET_UID=
@@ -13,6 +12,7 @@ start() {
     }
   fi
   create_running_config || return 1
+  kernel_modules
 
   if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args); then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
