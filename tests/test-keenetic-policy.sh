@@ -35,7 +35,7 @@ export account_root="$work"
 fixture_paths() {
   sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
 }
-sed -n '/^raw_socket_uid() {/,/^}/p' "$repo/etc/init.d/entware-end" | fixture_paths > "$work/lookup"
+sed '/^case "\$1" in/,$d' "$repo/etc/init.d/entware-end" | fixture_paths | sed "s#/bin/ndmc#$work/busybox#g" > "$work/lookup"
 . "$work/lookup"
 sed -n '/^install_raw_socket_user() {/,/^}/p' "$repo/common/ipk/postinst" | fixture_paths > "$work/install"
 . "$work/install"
@@ -54,16 +54,46 @@ echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
 echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
 test "$(raw_socket_uid)" = 21984
-echo 'another-service:x:21984:1::/:/bin/false' >> "$work/firmware"
-if raw_socket_uid; then exit 1; fi
-echo 'nfqws2-21983:x:42:1::/:/bin/false' >> "$work/entware"
-echo 'entware-service:x:21982:1::/:/bin/false' >> "$work/entware"
+
+# A fresh install skips UIDs occupied in either database and keeps the same name.
+echo 'firmware-service:x:21984:1::/:/bin/false' >> "$work/firmware"
+echo 'entware-service:x:21983:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
-grep -qx 'nfqws2-21981:x:21981:1::/:/bin/false' "$work/entware"
-test "$(raw_socket_uid)" = 21981
+test "$(raw_socket_uid)" = 21982
+
+# A later collision does not change accounts, even if a legacy suffix exists.
+echo 'another-service:x:21982:1::/:/bin/false' >> "$work/firmware"
+echo 'nfqws2-21981:x:21981:1::/:/bin/false' >> "$work/entware"
 cp "$work/entware" "$work/before"
 install_raw_socket_user
 cmp "$work/before" "$work/entware"
+if raw_socket_uid; then exit 1; fi
+
+(
+  PIDFILE="$work/pid"
+  NFQWS_BIN=mock_daemon
+  mock_daemon() { echo "$*" > "$PIDFILE"; }
+  is_running() { test -s "$PIDFILE"; }
+  kernel_modules() { :; }
+  system_config() { :; }
+  start_firewall() { firewall_iptables; }
+  : > "$work/rules"
+  start > "$work/output" 2> "$work/warning"
+  grep -q 'using the default socket mark' "$work/warning"
+  grep -qx 'Started NFQWS2 service' "$work/output"
+  grep -qx 'RAW_SOCKET_UID=' "$RUNFILE"
+  if grep -q -- '--raw-socket-uid' "$PIDFILE" || grep -q -- '--uid-owner' "$work/rules"; then exit 1; fi
+)
+
+# Only the lower endpoint remains free, then the whole range is occupied.
+awk 'BEGIN { for (i=21976; i<=21984; i++) print "service-" i ":x:" i ":1::/:/bin/false" }' > "$work/firmware"
+: > "$work/entware"
+install_raw_socket_user
+test "$(raw_socket_uid)" = 21975
+: > "$work/entware"
+echo 'last-service:x:21975:1::/:/bin/false' >> "$work/firmware"
+if install_raw_socket_user; then exit 1; fi
+test ! -s "$work/entware"
 
 # Preserve accounts created by older packages with a different UID.
 echo 'nfqws2:x:2:1::/:/bin/false' > "$work/entware"
