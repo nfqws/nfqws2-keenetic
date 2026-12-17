@@ -1,15 +1,3 @@
-has_xt_owner() {
-  local cmd families=iptables
-  [ "${IPV6_ENABLED:-0}" = 0 ] || families="iptables ip6tables"
-  for cmd in $families; do
-    if ! "$cmd" -m owner -h >/dev/null 2>&1 || ! grep -qx owner "/proc/net/${cmd%tables}_tables_matches"; then
-      echo "xt_owner unavailable for $cmd; using the default nfqws2 socket mark" >&2
-      return 1
-    fi
-  done
-  return 0
-}
-
 prepare_raw_socket_uid() {
   local bb=/opt/bin/busybox uid
   RAW_SOCKET_UID=
@@ -35,7 +23,7 @@ start() {
 
   validate_config || return 1
   kernel_modules
-  if [ -x /bin/ndmc ] && has_xt_owner; then
+  if [ -x /bin/ndmc ]; then
     prepare_raw_socket_uid || echo 'Could not reserve a raw socket UID; using the default socket mark' >&2
   fi
   create_running_config || return 1
