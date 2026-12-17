@@ -20,7 +20,9 @@ for attempt in 1 2 3 4 5; do
   /opt/etc/init.d/S51nfqws2 firewall_"$type"
   rc=$?
   [ "$rc" -eq 0 ] && exit 0
-  [ "$attempt" -eq 5 ] && break
-  sleep 1
+  [ "$attempt" -eq 5 ] || sleep 1
+  [ "$(cat "$PIDFILE" 2>/dev/null)" = "$PID" ] || exit "$rc"
 done
+echo "Failed to restore nfqws2 rules for $type, stopping the service" >&2
+/opt/etc/init.d/S51nfqws2 stop
 exit "$rc"

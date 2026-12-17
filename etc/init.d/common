@@ -229,11 +229,7 @@ _startup_args() {
     *) fastpath_workaround="--fastpath-workaround=auto" ;;
   esac
 
-  local identity="--user=nobody"
-  if [ -n "$RAW_SOCKET_UID" ]; then
-    identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
-  fi
-  local args="$identity --qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
+  local args="--qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
 
   # Fix bind multiple interfaces
   local iface_count=$(echo $ISP_INTERFACE | wc -w)
@@ -285,7 +281,20 @@ _startup_args() {
   fi
   args="$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
 
-  echo "$args"
+  local identity="--user=nobody" opt
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    # getopt_long_only also accepts one dash and unambiguous prefixes.
+    for opt in $args; do
+      case "${opt%%=*}" in
+        --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
+          echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
+          return 1
+          ;;
+      esac
+    done
+    identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
+  fi
+  echo "$identity $args"
 }
 
 _firewall_start() {

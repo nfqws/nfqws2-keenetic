@@ -96,6 +96,11 @@ cmp "$work/before" "$work/entware"
   kernel_modules() { :; }
   system_config() { :; }
   start_firewall() { firewall_iptables; }
+  for conflict in '--user=nobody' '--uid 65534:65534' '-us=nobody'; do
+    if (NFQWS_ARGS_CUSTOM=$conflict; start) > "$work/output" 2> "$work/warning"; then exit 1; fi
+    grep -q 'Remove --user/--uid' "$work/warning"
+    test ! -e "$PIDFILE"
+  done
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
   grep -qx 'RAW_SOCKET_UID=21982' "$RUNFILE"

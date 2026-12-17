@@ -55,6 +55,7 @@ sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
     -e "s|NFQWS_BIN=\"/opt/usr/bin/nfqws2\"|NFQWS_BIN=\"$SELF_ARGV0\"|" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 fake_apply() {
+  if [ "$1" = stop ]; then touch "$work/stopped"; return 0; fi
   printf '%s\n' "$*" >> "$work/attempts"
   n=$(wc -l < "$work/attempts")
   [ "$n" -gt "$failures" ] && return 0
@@ -69,14 +70,22 @@ for failures in 0 2 5; do
   (set +e; table=mangle; type=iptables; . "$work/hook") || rc=$?
   if [ "$failures" -eq 5 ]; then
     test "$rc" -eq 7
+    test -f "$work/stopped"
     attempts=5 pauses=4
   else
     test "$rc" -eq 0
+    test ! -e "$work/stopped"
     attempts=$((failures + 1)) pauses=$failures
   fi
   test "$(wc -l < "$work/attempts")" -eq "$attempts"
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
 done
+# A retry for an old instance must not stop or reconfigure its replacement.
+rm "$work/stopped"
+: > "$work/attempts"
+(sleep() { echo 12345 > "$work/pid"; }; set +e; table=mangle; type=iptables; . "$work/hook") || :
+test "$(wc -l < "$work/attempts")" -eq 1
+test ! -e "$work/stopped"
 : > "$work/attempts"
 run_skipped_hook() (
   set +e

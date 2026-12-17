@@ -4,7 +4,7 @@ start() {
     return 1
   fi
 
-  local RAW_SOCKET_UID= NFQWS_GID
+  local RAW_SOCKET_UID= NFQWS_GID args
   validate_config || return 1
   if [ -x /bin/ndmc ]; then
     if ! RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) ||
@@ -14,10 +14,11 @@ start() {
       echo 'Warning: no dedicated nfqws2 account; using the default socket mark' >&2
     fi
   fi
+  args=$(_startup_args) || return 1
   create_running_config || return 1
   kernel_modules
 
-  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args); then
+  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $args; then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
     return 1
   fi
