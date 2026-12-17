@@ -45,13 +45,15 @@ LOG_DEBUG_PATH=
 for LOG_LEVEL in '' 0 1; do
   args=$(_startup_args 2> "$work/error")
   test ! -s "$work/error" || { cat "$work/error" >&2; exit 1; }
-  case " $args " in *" --user=nobody "*) ;; *) exit 1 ;; esac
+  case " $args " in *" --user="*|*" --uid="*) exit 1 ;; esac
   expected=
   if [ "$LOG_LEVEL" = 1 ]; then expected=--debug=syslog; fi
   debug=$(printf '%s\n' "$args" | tr ' ' '\n' | sed -n '/^--debug/p')
   test "$debug" = "$expected" || { echo "LOG_LEVEL='$LOG_LEVEL': expected '$expected', got '$debug'" >&2; exit 1; }
 done
 
+if (RAW_SOCKET_UID=1234; validate_config --uid=42:42) 2> "$work/error"; then exit 1; fi
+grep -q 'Remove --user/--uid' "$work/error"
 printf '%s\n' 'Config validation checks passed'
 
 RUNFILE="$work/snapshot"

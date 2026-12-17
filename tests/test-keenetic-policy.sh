@@ -9,7 +9,6 @@ echo 'USER=proxy' >> "$CONFFILE"  # Legacy setting must not select the daemon id
 . "$repo/etc/init.d/common"
 RUNFILE="$work/config"
 RAW_SOCKET_UID=1234
-NFQWS_GID=65534
 ISP_INTERFACE=wan
 IPV6_ENABLED=1
 ndmc_cli() { printf '%s\n' "description = $POLICY_NAME:" 'mark: ffffaaa'; }
@@ -18,7 +17,6 @@ ip6tables() { iptables "$@"; }
 
 for POLICY_EXCLUDE in 0 1; do
   create_running_config >/dev/null
-  case " $(_startup_args) " in *" --uid=1234:65534 "*) ;; *) exit 1 ;; esac
   for family in firewall_iptables firewall_ip6tables; do
     : > "$work/rules"
     (RAW_SOCKET_UID=; "$family")
@@ -31,7 +29,6 @@ for POLICY_EXCLUDE in 0 1; do
 done
 RAW_SOCKET_UID=
 create_running_config >/dev/null
-case " $(_startup_args) " in *' --uid='*) exit 1 ;; esac
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1

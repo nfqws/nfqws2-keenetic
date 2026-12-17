@@ -103,7 +103,6 @@ validate_config() {
 
   if [ -n "$RAW_SOCKET_UID" ]; then
     local opt
-    shift  # _startup_args puts the service-managed --uid first.
     # getopt_long_only also accepts one dash and unambiguous prefixes.
     for opt do
       case "${opt%%=*}" in
@@ -293,13 +292,7 @@ _startup_args() {
   if [ -n "$NFQWS_ARGS_IPSET" ]; then
     args="$args $NFQWS_ARGS $NFQWS_ARGS_IPSET --ipset-ip=0.0.0.0 --new"
   fi
-  args="$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
-
-  local identity="--user=nobody"
-  if [ -n "$RAW_SOCKET_UID" ]; then
-    identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
-  fi
-  echo "$identity $args"
+  echo "$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
 }
 
 _firewall_start() {
