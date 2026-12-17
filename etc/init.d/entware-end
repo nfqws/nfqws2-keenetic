@@ -1,26 +1,30 @@
-# Assign a separate Entware UID to the raw sockets. USER still owns the
-# daemon and its files, even when it is shared with another service.
-prepare_raw_socket_uid() {
-  [ -x /bin/ndmc ] || return 0
-  modprobe -q xt_owner 2>/dev/null || :
-  local cmd
-  for cmd in iptables ip6tables; do
-    [ "$cmd" = ip6tables ] && [ "${IPV6_ENABLED:-0}" = 0 ] && continue
+has_xt_owner() {
+  local cmd families=iptables
+  [ "${IPV6_ENABLED:-0}" = 0 ] || families="iptables ip6tables"
+  for cmd in $families; do
     if ! "$cmd" -m owner -h >/dev/null 2>&1 || ! grep -qx owner "/proc/net/${cmd%tables}_tables_matches"; then
       echo "xt_owner unavailable for $cmd; using the default nfqws2 socket mark" >&2
-      return 0
+      return 1
     fi
   done
+  return 0
+}
 
-  if ! /opt/bin/busybox id -u nfqws2 >/dev/null 2>&1; then
-    /opt/bin/busybox adduser -S -D -H -G "$(/opt/bin/busybox id -gn nobody)" -s /bin/false nfqws2 || return 1
+prepare_raw_socket_uid() {
+  local bb=/opt/bin/busybox uid
+  RAW_SOCKET_UID=
+  if ! uid=$("$bb" id -u nfqws2 2>/dev/null); then
+    "$bb" adduser -S -D -H -G "$("$bb" id -gn nobody)" -s /bin/false nfqws2 || return 1
+    uid=$("$bb" id -u nfqws2) || return 1
   fi
-  RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2) || return 1
-  case "$RAW_SOCKET_UID" in ''|0|65534|*[!0-9]*) return 1 ;; esac
-  awk -F: -v uid="$RAW_SOCKET_UID" '$3 == uid && $1 != "nfqws2" {exit 1}' /etc/passwd /opt/etc/passwd || {
-    echo "UID $RAW_SOCKET_UID is already used by another account" >&2
+
+  # Firmware and Entware may have separate passwd files but share kernel UIDs.
+  case "$uid" in ''|0|65534|*[!0-9]*) return 1 ;; esac
+  awk -F: -v uid="$uid" '$3 == uid && $1 != "nfqws2" {exit 1}' /etc/passwd /opt/etc/passwd || {
+    echo "UID $uid is already used by another account" >&2
     return 1
   }
+  RAW_SOCKET_UID=$uid
 }
 
 start() {
@@ -31,9 +35,8 @@ start() {
 
   validate_config || return 1
   kernel_modules
-  if ! prepare_raw_socket_uid; then
-    echo 'Could not reserve a separate UID for nfqws2 raw sockets; using the default socket mark' >&2
-    RAW_SOCKET_UID=
+  if [ -x /bin/ndmc ] && has_xt_owner; then
+    prepare_raw_socket_uid || echo 'Could not reserve a raw socket UID; using the default socket mark' >&2
   fi
   create_running_config || return 1
 
