@@ -100,6 +100,20 @@ validate_config() {
       return 1
       ;;
   esac
+
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    local opt
+    shift  # _startup_args puts the service-managed --uid first.
+    # getopt_long_only also accepts one dash and unambiguous prefixes.
+    for opt do
+      case "${opt%%=*}" in
+        --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
+          echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
+          return 1
+          ;;
+      esac
+    done
+  fi
 }
 
 ndmc_cli() {
@@ -281,17 +295,8 @@ _startup_args() {
   fi
   args="$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
 
-  local identity="--user=nobody" opt
+  local identity="--user=nobody"
   if [ -n "$RAW_SOCKET_UID" ]; then
-    # getopt_long_only also accepts one dash and unambiguous prefixes.
-    for opt in $args; do
-      case "${opt%%=*}" in
-        --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
-          echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
-          return 1
-          ;;
-      esac
-    done
     identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
   fi
   echo "$identity $args"

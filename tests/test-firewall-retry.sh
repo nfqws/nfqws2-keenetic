@@ -55,6 +55,7 @@ sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
     -e "s|NFQWS_BIN=\"/opt/usr/bin/nfqws2\"|NFQWS_BIN=\"$SELF_ARGV0\"|" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
 fake_apply() {
+  test "$2" = "$$" || exit 1
   if [ "$1" = stop ]; then touch "$work/stopped"; return 0; fi
   printf '%s\n' "$*" >> "$work/attempts"
   n=$(wc -l < "$work/attempts")

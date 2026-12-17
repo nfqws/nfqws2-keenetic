@@ -24,7 +24,7 @@ _conffiles:
 _control:
 	echo "Package: nfqws2-keenetic" > out/$(BUILD_DIR)/control/control
 	echo "Version: $(VERSION)" >> out/$(BUILD_DIR)/control/control
-	echo "Depends: iptables, busybox" >> out/$(BUILD_DIR)/control/control
+	echo "Depends: iptables, busybox, flock" >> out/$(BUILD_DIR)/control/control
 	echo "Conflicts: tpws-keenetic, nfqws-keenetic" >> out/$(BUILD_DIR)/control/control
 	echo "License: MIT" >> out/$(BUILD_DIR)/control/control
 	echo "Section: net" >> out/$(BUILD_DIR)/control/control

@@ -4,8 +4,7 @@ start() {
     return 1
   fi
 
-  local RAW_SOCKET_UID= NFQWS_GID args
-  validate_config || return 1
+  local RAW_SOCKET_UID= NFQWS_GID
   if [ -x /bin/ndmc ]; then
     if ! RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) ||
        ! NFQWS_GID=$(/opt/bin/busybox id -g nfqws2 2>/dev/null) ||
@@ -14,11 +13,12 @@ start() {
       echo 'Warning: no dedicated nfqws2 account; using the default socket mark' >&2
     fi
   fi
-  args=$(_startup_args) || return 1
+  set -- $(_startup_args)
+  validate_config "$@" || return 1
   create_running_config || return 1
   kernel_modules
 
-  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE $args; then
+  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$@" 9>&-; then
     echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
     return 1
   fi
@@ -53,6 +53,15 @@ stop() {
   rm -f "$PIDFILE" || return 1
   remove_running_config
 }
+
+case "$1" in
+  start|stop|restart|firewall_*)
+    exec 9>>"$PIDFILE.lock" || exit 1
+    flock 9 || exit 1
+    # NDM passes the PID that triggered the hook. Skip stale requests under the lock.
+    if [ -n "${2:-}" ] && [ "$(cat "$PIDFILE" 2>/dev/null)" != "$2" ]; then exit 0; fi
+    ;;
+esac
 
 case "$1" in
   start)

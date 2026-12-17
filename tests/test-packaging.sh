@@ -37,6 +37,7 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     tar -xzf "out/nfqws2-keenetic_${version}_${package}.ipk" -C unpack
     tar -xzf unpack/control.tar.gz -C unpack
     grep -qx "Version: $version" unpack/control
+    grep -Eq '^Depends: (.*, )?flock(,|$)' unpack/control
     tar -xzf unpack/data.tar.gz -C unpack
     cmp "fixture/$arch/binaries/linux-${dir/aarch64/arm64}/nfqws2" unpack/opt/usr/bin/nfqws2
     test -x unpack/opt/usr/bin/nfqws2
