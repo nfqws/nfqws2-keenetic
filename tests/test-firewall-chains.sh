@@ -80,15 +80,25 @@ if grep -Fq -- "PREROUTING -j $IPT_GROUP_PRE" "$work/commands"; then
   fail 'start must not manage the legacy PREROUTING jump'
 fi
 
+# Firewall reloads must keep one OUTPUT jump and remove it when UID matching is disabled.
+reset_commands
+RAW_SOCKET_UID=21984
+_firewall_start iptables || fail 'owner rules failed'
+_firewall_start iptables || fail 'owner rule reload failed'
+test "$(grep -Fc -- "-I OUTPUT -j $IPT_GROUP_OUT" "$work/commands")" -eq 1
+RAW_SOCKET_UID=
+_firewall_start iptables || fail 'fallback firewall failed'
+test ! -e "$work/state/iptables:mangle:OUTPUT:$IPT_GROUP_OUT"
+
 # Stop removes jumps from current and legacy chains.
 reset_commands
-for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
              iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
              iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   : > "$work/state/$chain"
 done
 _firewall_stop iptables
-for chain in iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
+for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
              iptables:mangle:FORWARD:$IPT_GROUP_PRE iptables:mangle:POSTROUTING:$IPT_GROUP_POST \
              iptables:nat:POSTROUTING:$IPT_GROUP_NAT; do
   test ! -f "$work/state/$chain" || fail "jump $chain was not removed"

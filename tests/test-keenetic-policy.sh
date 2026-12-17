@@ -7,33 +7,36 @@ CONFFILE="$repo/etc/nfqws2/nfqws2.conf"
 . "$repo/etc/init.d/common"
 RUNFILE="$work/config"
 RAW_SOCKET_UID=1234
+NFQWS_GID=65534
 ISP_INTERFACE=wan
 IPV6_ENABLED=1
 ndmc_cli() { printf '%s\n' "description = $POLICY_NAME:" 'mark: ffffaaa'; }
-iptables() { echo "$*" >> "$work/rules"; }
+iptables() { echo "$*" >> "$work/rules"; [ "$4" != -C ]; }
 ip6tables() { iptables "$@"; }
 
 for POLICY_EXCLUDE in 0 1; do
   create_running_config >/dev/null
-  case " $(_startup_args) " in *" --raw-socket-uid=1234 "*) ;; *) exit 1 ;; esac
+  case " $(_startup_args) " in *" --uid=1234:65534 "*) ;; *) exit 1 ;; esac
   for family in firewall_iptables firewall_ip6tables; do
     : > "$work/rules"
     (RAW_SOCKET_UID=; "$family")
     first=$(grep -F -- '-A nfqws_post ' "$work/rules" | head -1)
     test "$first" = '-w -t mangle -A nfqws_post -m owner --uid-owner 1234 -j MARK --or-mark 0x40000000'
+    grep -Fxq -- '-w -t mangle -A nfqws_out -m owner --uid-owner 1234 -m mark --mark 0x40000000/0x40000000 -j MARK --set-xmark 0x0/0x40000000' "$work/rules"
+    grep -Fxq -- '-w -t mangle -I OUTPUT -j nfqws_out' "$work/rules"
     grep -q -- '-m mark ! --mark 0x40000000/0x40000000 .* -j NFQUEUE' "$work/rules"
   done
 done
 RAW_SOCKET_UID=
 create_running_config >/dev/null
-case " $(_startup_args) " in *' --raw-socket-uid='*) exit 1 ;; esac
+case " $(_startup_args) " in *' --uid='*) exit 1 ;; esac
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1
 # Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
-  sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
+  sed -e "s#/opt/etc/shadow#$work/shadow#g" -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
 }
 sed '/^case "\$1" in/,$d' "$repo/etc/init.d/entware-end" | fixture_paths | sed "s#/bin/ndmc#$work/busybox#g" > "$work/lookup"
 . "$work/lookup"
@@ -44,8 +47,9 @@ cat > "$work/busybox" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
   'id -u') awk -F: -v name="$3" '$1 == name { print $3; found=1 } END { exit !found }' "$account_root/entware" ;;
+  'id -g') echo 65534 ;;
   'id -gn') echo nogroup ;;
-  'adduser -S') shift 5; uid=$1; shift 5; echo "$1:x:$uid:1::/:/bin/false" >> "$account_root/entware" ;;
+  'adduser -S') shift 5; uid=$1; shift 5; echo "$1:x:$uid:65534::/:/bin/false" >> "$account_root/entware" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -79,17 +83,25 @@ cmp "$work/before" "$work/entware"
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
   grep -qx 'RAW_SOCKET_UID=21982' "$RUNFILE"
-  grep -q -- '--raw-socket-uid=21982' "$PIDFILE"
+  grep -q -- '--uid=21982:65534' "$PIDFILE"
   grep -q -- '--uid-owner 21982' "$work/rules"
 
   rm "$PIDFILE"
+  USER=custom
+  start >/dev/null
+  grep -q -- '--user=custom' "$PIDFILE"
+  grep -qx 'RAW_SOCKET_UID=' "$RUNFILE"
+
+  rm "$PIDFILE"
+  USER=nobody
   : > "$work/entware"
   : > "$work/rules"
   start > "$work/output" 2> "$work/warning"
   grep -q 'using the default socket mark' "$work/warning"
   grep -qx 'Started NFQWS2 service' "$work/output"
   grep -qx 'RAW_SOCKET_UID=' "$RUNFILE"
-  if grep -q -- '--raw-socket-uid' "$PIDFILE" || grep -q -- '--uid-owner' "$work/rules"; then exit 1; fi
+  grep -q -- '--user=nobody' "$PIDFILE"
+  if grep -q -- '--uid=' "$PIDFILE" || grep -q -- '--uid-owner' "$work/rules"; then exit 1; fi
 )
 
 # Only the lower endpoint remains free, then the whole range is occupied.
@@ -107,4 +119,13 @@ echo 'nfqws2:x:2:1::/:/bin/false' > "$work/entware"
 install_raw_socket_user
 test "$("$work/busybox" id -u nfqws2)" = 2
 test "$(wc -l < "$work/entware")" -eq 1
+# Keenetic can point shadow at passwd. Keep the link and write one locked passwd entry.
+ln -s "$work/entware" "$work/shadow"
+: > "$work/firmware"
+echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
+install_raw_socket_user
+install_raw_socket_user
+test -L "$work/shadow"
+test "$(wc -l < "$work/entware")" -eq 2
+grep -Fxq 'nfqws2:*:21984:65534::/opt/home/nfqws2:/bin/false' "$work/entware"
 echo 'Keenetic raw socket routing checks passed'

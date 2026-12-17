@@ -6,10 +6,13 @@ MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
 MARK_PROCESSED="0x40000000/0x40000000"
 # iptables groups
+IPT_GROUP_OUT="nfqws_out"
 IPT_GROUP_POST="nfqws_post"
 IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
+# Ignore the caller's login name; older configs may set the daemon user explicitly.
+USER=nobody
 . "$CONFFILE"
 
 load_running_config() {
@@ -228,11 +231,11 @@ _startup_args() {
     *) fastpath_workaround="--fastpath-workaround=auto" ;;
   esac
 
-  local args="--user=$USER --qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
-
+  local identity="--user=$USER"
   if [ -n "$RAW_SOCKET_UID" ]; then
-    args="$args --raw-socket-uid=$RAW_SOCKET_UID"
+    identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
   fi
+  local args="$identity --qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
 
   # Fix bind multiple interfaces
   local iface_count=$(echo $ISP_INTERFACE | wc -w)
@@ -318,8 +321,16 @@ _firewall_start() {
   $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || $CMD -w -t mangle -A POSTROUTING -j $IPT_GROUP_POST || rc=1
 
   if [ -n "$RAW_SOCKET_UID" ]; then
-    # The kernel has selected the route. Mark generated packets before NFQUEUE.
+    # Restore the processed bit before NFQUEUE and UDP MASQUERADE.
     $CMD -w -t mangle -A $IPT_GROUP_POST -m owner --uid-owner "$RAW_SOCKET_UID" -j MARK --or-mark "${MARK_PROCESSED%%/*}" || return 1
+
+    # A mark change in mangle/OUTPUT makes the kernel repeat the route lookup.
+    $CMD -w -t mangle -N $IPT_GROUP_OUT 2>/dev/null || :
+    $CMD -w -t mangle -F $IPT_GROUP_OUT || return 1
+    $CMD -w -t mangle -A $IPT_GROUP_OUT -m owner --uid-owner "$RAW_SOCKET_UID" -m mark --mark "$MARK_PROCESSED" -j MARK --set-xmark "0x0/${MARK_PROCESSED#*/}" || return 1
+    $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null || $CMD -w -t mangle -I OUTPUT -j $IPT_GROUP_OUT || return 1
+  elif $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; then
+    _remove_output_chain "$CMD" || return 1
   fi
 
   if [ "$CMD" = "iptables" ]; then
@@ -391,9 +402,21 @@ _firewall_start() {
   return "$rc"
 }
 
+_remove_output_chain() {
+  local CMD=$1
+  while $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; do
+    $CMD -w -t mangle -D OUTPUT -j $IPT_GROUP_OUT || return 1
+  done
+  $CMD -w -t mangle -F $IPT_GROUP_OUT && $CMD -w -t mangle -X $IPT_GROUP_OUT
+}
+
 _firewall_stop() {
   local CMD=$1 # iptables or ip6tables
-  local CHAIN
+  local CHAIN rc=0
+
+  if $CMD -w -t mangle -S $IPT_GROUP_OUT >/dev/null 2>&1; then
+    _remove_output_chain "$CMD" || rc=1
+  fi
 
   # Remove all possible jumps (in case of duplicates) and ignore errors if absent.
   while $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null; do
@@ -418,8 +441,9 @@ _firewall_stop() {
   $CMD -w -t mangle -X $IPT_GROUP_PRE 2>/dev/null
   if [ "$CMD" = "iptables" ]; then
     $CMD -w -t nat -F $IPT_GROUP_NAT 2>/dev/null
-    $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null
+    $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null || rc=1
   fi
+  return "$rc"
 }
 
 firewall_iptables() (

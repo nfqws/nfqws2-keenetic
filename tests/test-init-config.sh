@@ -6,7 +6,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 CONFFILE="$work/config"
 : > "$CONFFILE"
+export USER=root
 . "$repo/etc/init.d/common"
+test "$USER" = nobody
 
 reset_args() {
   NFQWS_BASE_ARGS=
