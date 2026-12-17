@@ -71,12 +71,21 @@ install_config_func() {
 
 install_raw_socket_user() {
   local bb=/opt/bin/busybox account
-  account=$(awk -v install=1 -f /opt/lib/nfqws2/raw-socket-user.awk /etc/passwd entware=1 /opt/etc/passwd) || return 1
-  # The selector returns a package account name and a numeric UID.
+  "$INIT_SCRIPT" raw_socket_uid >/dev/null && return 0
+
+  # Firmware and Entware share kernel UIDs even with separate passwd files.
+  account=$(awk -F: '
+    { used[$3 + 0] = 1; names[$1] = 1 }
+    END {
+      for (uid = 1; uid <= 999; uid++) {
+        name = ("nfqws2" in names) ? "nfqws2-" uid : "nfqws2"
+        if (!(uid in used) && !(name in names)) { print name, uid; exit }
+      }
+      exit 1
+    }
+  ' /etc/passwd /opt/etc/passwd) || return 1
   set -- $account
-  if ! "$bb" id -u "$1" >/dev/null 2>&1; then
-    "$bb" adduser -S -D -H -u "$2" -G "$("$bb" id -gn nobody)" -s /bin/false "$1"
-  fi
+  "$bb" adduser -S -D -H -u "$2" -G "$("$bb" id -gn nobody)" -s /bin/false "$1"
 }
 
 install_binary_func() {

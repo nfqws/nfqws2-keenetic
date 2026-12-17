@@ -1,3 +1,16 @@
+raw_socket_uid() {
+  local name uid
+  # Prefer the original account, then try accounts created after a UID conflict.
+  for name in nfqws2 $(awk -F: '$3 ~ /^[0-9]+$/ && $1 == ("nfqws2-" $3) {print $1}' /opt/etc/passwd | sort -t- -k2,2n); do
+    uid=$(/opt/bin/busybox id -u "$name" 2>/dev/null) || continue
+    case "$uid" in ''|0|65534|4294967295|*[!0-9]*) continue ;; esac
+    awk -F: -v uid="$uid" -v name="$name" '$3 == uid && $1 != name {exit 1}' /etc/passwd /opt/etc/passwd || continue
+    echo "$uid"
+    return 0
+  done
+  return 1
+}
+
 start() {
   if is_running; then
     echo 'Service NFQWS2 is already running' >&2
@@ -7,7 +20,7 @@ start() {
   validate_config || return 1
   kernel_modules
   if [ -x /bin/ndmc ]; then
-    RAW_SOCKET_UID=$(awk -f /opt/lib/nfqws2/raw-socket-user.awk /etc/passwd entware=1 /opt/etc/passwd) || {
+    RAW_SOCKET_UID=$(raw_socket_uid) || {
       RAW_SOCKET_UID=
       echo 'No dedicated raw socket UID available; using the default socket mark' >&2
     }
@@ -72,6 +85,9 @@ case "$1" in
     ;;
   firewall_stop)
     firewall_stop
+    ;;
+  raw_socket_uid)
+    raw_socket_uid
     ;;
   kernel_modules)
     kernel_modules
