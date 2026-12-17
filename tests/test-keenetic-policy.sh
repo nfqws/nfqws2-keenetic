@@ -35,9 +35,8 @@ export account_root="$work"
 fixture_paths() {
   sed -e "s#/opt/etc/passwd#$work/entware#g" -e "s#/etc/passwd#$work/firmware#g" -e "s#/opt/bin/busybox#$work/busybox#g"
 }
-INIT_SCRIPT="$work/init"
-{ echo '#!/bin/sh'; fixture_paths < "$repo/etc/init.d/entware-end"; } > "$INIT_SCRIPT"
-chmod +x "$INIT_SCRIPT"
+sed -n '/^raw_socket_uid() {/,/^}/p' "$repo/etc/init.d/entware-end" | fixture_paths > "$work/lookup"
+. "$work/lookup"
 sed -n '/^install_raw_socket_user() {/,/^}/p' "$repo/common/ipk/postinst" | fixture_paths > "$work/install"
 . "$work/install"
 
@@ -54,12 +53,12 @@ chmod +x "$work/busybox"
 echo 'vpn:x:1:1::/:/bin/false' > "$work/firmware"
 echo 'root:x:0:0::/:/bin/sh' > "$work/entware"
 install_raw_socket_user
-test "$("$INIT_SCRIPT" raw_socket_uid)" = 2
+test "$(raw_socket_uid)" = 2
 echo 'another-service:x:2:1::/:/bin/false' >> "$work/firmware"
-if "$INIT_SCRIPT" raw_socket_uid; then exit 1; fi
+if raw_socket_uid; then exit 1; fi
 install_raw_socket_user
 grep -qx 'nfqws2-3:x:3:1::/:/bin/false' "$work/entware"
-test "$("$INIT_SCRIPT" raw_socket_uid)" = 3
+test "$(raw_socket_uid)" = 3
 cp "$work/entware" "$work/before"
 install_raw_socket_user
 cmp "$work/before" "$work/entware"

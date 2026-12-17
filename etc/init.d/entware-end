@@ -86,9 +86,6 @@ case "$1" in
   firewall_stop)
     firewall_stop
     ;;
-  raw_socket_uid)
-    raw_socket_uid
-    ;;
   kernel_modules)
     kernel_modules
     ;;

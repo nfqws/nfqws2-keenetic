@@ -71,19 +71,29 @@ install_config_func() {
 
 install_raw_socket_user() {
   local bb=/opt/bin/busybox account
-  "$INIT_SCRIPT" raw_socket_uid >/dev/null && return 0
 
   # Firmware and Entware share kernel UIDs even with separate passwd files.
   account=$(awk -F: '
-    { used[$3 + 0] = 1; names[$1] = 1 }
+    {
+      uid = $3 + 0
+      names[$1] = 1
+      if (uid in owner && owner[uid] != $1) shared[uid] = 1
+      owner[uid] = $1
+      if (FILENAME == ARGV[2] && $3 ~ /^[0-9]+$/ && ($1 == "nfqws2" || $1 == ("nfqws2-" uid))) existing[uid] = 1
+    }
     END {
+      # Empty output means Entware already has a dedicated account.
+      for (uid in existing)
+        if (uid + 0 > 0 && uid + 0 < 4294967295 && uid != 65534 && !shared[uid]) exit
+
       for (uid = 1; uid <= 999; uid++) {
         name = ("nfqws2" in names) ? "nfqws2-" uid : "nfqws2"
-        if (!(uid in used) && !(name in names)) { print name, uid; exit }
+        if (!(uid in owner) && !(name in names)) { print name, uid; exit }
       }
       exit 1
     }
   ' /etc/passwd /opt/etc/passwd) || return 1
+  [ -n "$account" ] || return 0
   set -- $account
   "$bb" adduser -S -D -H -u "$2" -G "$("$bb" id -gn nobody)" -s /bin/false "$1"
 }
