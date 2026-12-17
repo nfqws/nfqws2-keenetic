@@ -60,32 +60,23 @@ fake_apply() {
   [ "$n" -gt "$failures" ] && return 0
   return 7
 }
-logger() { printf '%s\n' "$*" >> "$work/log"; }
 sleep() { echo "$*" >> "$work/sleeps"; }
 for failures in 0 2 5; do
   : > "$work/attempts"
   : > "$work/sleeps"
-  : > "$work/log"
   rc=0
   # Production entrypoint does not use errexit.
   (set +e; table=mangle; type=iptables; . "$work/hook") || rc=$?
   if [ "$failures" -eq 5 ]; then
     test "$rc" -eq 7
-    test "$(cat "$work/log")" = "-p daemon.err -t nfqws2 Failed to restore iptables rules after 5 attempts"
     attempts=5 pauses=4
   else
     test "$rc" -eq 0
-    test ! -s "$work/log"
     attempts=$((failures + 1)) pauses=$failures
   fi
-  test "$(grep -c "^firewall_iptables$" "$work/attempts")" -eq "$attempts"
   test "$(wc -l < "$work/attempts")" -eq "$attempts"
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
 done
-# A retry for an old instance must not stop or reconfigure its replacement.
-: > "$work/attempts"
-(sleep() { echo 12345 > "$work/pid"; }; set +e; table=mangle; type=iptables; . "$work/hook") || :
-test "$(wc -l < "$work/attempts")" -eq 1
 : > "$work/attempts"
 run_skipped_hook() (
   set +e

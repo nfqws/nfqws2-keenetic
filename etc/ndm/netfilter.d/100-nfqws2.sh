@@ -22,7 +22,5 @@ for attempt in 1 2 3 4 5; do
   [ "$rc" -eq 0 ] && exit 0
   [ "$attempt" -eq 5 ] && break
   sleep 1
-  [ "$(cat "$PIDFILE" 2>/dev/null)" = "$PID" ] || exit "$rc"
 done
-logger -p daemon.err -t nfqws2 "Failed to restore $type rules after 5 attempts"
 exit "$rc"
