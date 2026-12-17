@@ -6,10 +6,8 @@ start() {
 
   validate_config || return 1
   if [ -x /bin/ndmc ]; then
-    RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) || {
-      RAW_SOCKET_UID=
+    RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) ||
       echo 'Warning: could not look up the nfqws2 UID; using the default socket mark' >&2
-    }
   fi
   create_running_config || return 1
   kernel_modules
