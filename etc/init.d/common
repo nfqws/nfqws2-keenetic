@@ -5,8 +5,6 @@ RAW_SOCKET_UID=
 MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
 MARK_PROCESSED="0x40000000/0x40000000"
-# Connection bit for forwarded IPv4 flows selected on the client SYN.
-MARK_KEEPALIVE="0x10000000/0x10000000"
 # iptables groups
 IPT_GROUP_OUT="nfqws_out"
 IPT_GROUP_POST="nfqws_post"
@@ -304,7 +302,6 @@ _startup_args() {
 
 _keepalive_start() {
   local iface policy_match="" ports="$TCP_PORTS_KEEPALIVE"
-  local selected="-m connmark --mark $MARK_KEEPALIVE"
   local ppe="-m connskip --connskip 2147483647 -j PPE"
   if [ -n "$POLICY_MARK" ]; then
     policy_match="-m mark --mark $POLICY_MARK"
@@ -313,22 +310,12 @@ _keepalive_start() {
     fi
   fi
 
-  local chain
-  for chain in nfqws_ppe_fwd nfqws_ppe_pre; do
-    iptables -w -t mangle -N "$chain" 2>/dev/null || :
-    iptables -w -t mangle -F "$chain" || return 1
-  done
+  iptables -w -t mangle -N nfqws_ppe_fwd 2>/dev/null || :
+  iptables -w -t mangle -F nfqws_ppe_fwd || return 1
   for iface in $ISP_INTERFACE; do
-    # Routing and the outgoing interface are known in FORWARD. Only the
-    # original SYN may enroll a flow; replies reuse its connection bit.
-    iptables -w -t mangle -A nfqws_ppe_fwd -o "$iface" $CONN_CHECK -p tcp --syn -m multiport --dports "$ports" -m conntrack --ctdir ORIGINAL $policy_match -j CONNMARK --set-xmark "$MARK_KEEPALIVE" || return 1
-    iptables -w -t mangle -A nfqws_ppe_fwd -o "$iface" -p tcp -m multiport --dports "$ports" $selected -m conntrack --ctdir ORIGINAL $ppe || return 1
-    iptables -w -t mangle -A nfqws_ppe_fwd -i "$iface" -p tcp -m multiport --sports "$ports" $selected -m conntrack --ctdir REPLY $ppe || return 1
+    iptables -w -t mangle -A nfqws_ppe_fwd -o "$iface" $CONN_CHECK -p tcp -m multiport --dports "$ports" -m conntrack --ctdir ORIGINAL $policy_match $ppe || return 1
   done
-  iptables -w -t mangle -A nfqws_ppe_pre -p tcp -m multiport --dports "$ports" $selected -m conntrack --ctdir ORIGINAL $ppe || return 1
-
-  iptables -w -t mangle -C FORWARD -j nfqws_ppe_fwd 2>/dev/null || iptables -w -t mangle -I FORWARD -j nfqws_ppe_fwd || return 1
-  iptables -w -t mangle -C PREROUTING -j nfqws_ppe_pre 2>/dev/null || iptables -w -t mangle -I PREROUTING -j nfqws_ppe_pre
+  iptables -w -t mangle -C FORWARD -j nfqws_ppe_fwd 2>/dev/null || iptables -w -t mangle -I FORWARD -j nfqws_ppe_fwd
 }
 
 _firewall_start() {
@@ -414,7 +401,7 @@ _firewall_start() {
 
     # NFQUEUE rules (process only packets NOT marked as processed)
     if [ -n "$keepalive_ports" ]; then
-      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports "$keepalive_ports" -m connmark --mark "$MARK_KEEPALIVE" -m conntrack --ctdir ORIGINAL $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports "$keepalive_ports" -m addrtype ! --src-type LOCAL -m conntrack --ctdir ORIGINAL $JNFQ || rc=1
     fi
     if [ -n "$UDP_PORTS" ]; then
       $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p udp -m multiport --dports $UDP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT_UDP $JNFQ || rc=1
@@ -464,14 +451,9 @@ _remove_mangle_chain() {
 }
 
 _keepalive_stop() {
-  local rc=0
-  if iptables -w -t mangle -S nfqws_ppe_pre >/dev/null 2>&1; then
-    _remove_mangle_chain iptables PREROUTING nfqws_ppe_pre || rc=1
-  fi
   if iptables -w -t mangle -S nfqws_ppe_fwd >/dev/null 2>&1; then
-    _remove_mangle_chain iptables FORWARD nfqws_ppe_fwd || rc=1
+    _remove_mangle_chain iptables FORWARD nfqws_ppe_fwd
   fi
-  return "$rc"
 }
 
 _firewall_stop() {

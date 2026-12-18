@@ -90,21 +90,20 @@ RAW_SOCKET_UID=
 _firewall_start iptables || fail 'fallback firewall failed'
 test ! -e "$work/state/iptables:mangle:OUTPUT:$IPT_GROUP_OUT"
 
-# Reload keeps one PPE jump per hook; stop also cleans up after an edit.
+# Reload keeps one PPE jump in FORWARD; stop also cleans up after an edit.
 reset_commands
 TCP_PORTS_KEEPALIVE=443
 _firewall_start iptables || fail 'keepalive start failed'
 _firewall_start iptables || fail 'keepalive reapply failed'
-test "$(grep -Fc -- '-I PREROUTING -j nfqws_ppe_pre' "$work/commands")" -eq 1
+if grep -Fq -- '-I PREROUTING -j nfqws_ppe' "$work/commands"; then fail 'unexpected PPE hook in PREROUTING'; fi
 test "$(grep -Fc -- '-I FORWARD -j nfqws_ppe_fwd' "$work/commands")" -eq 1
 # A partial setup can leave a chain without its jump.
-iptables -w -t mangle -D PREROUTING -j nfqws_ppe_pre
+iptables -w -t mangle -D FORWARD -j nfqws_ppe_fwd
 : > "$work/commands"
 TCP_PORTS_KEEPALIVE=
 _firewall_start iptables || fail 'disabling keepalive failed'
-grep -Fqx -- '-w -t mangle -X nfqws_ppe_pre' "$work/commands"
+grep -Fqx -- '-w -t mangle -X nfqws_ppe_fwd' "$work/commands"
 test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd"
-test ! -e "$work/state/iptables:mangle:PREROUTING:nfqws_ppe_pre"
 TCP_PORTS_KEEPALIVE=443
 _firewall_start iptables || fail 'enabling keepalive again failed'
 _firewall_stop iptables || fail 'keepalive stop failed'

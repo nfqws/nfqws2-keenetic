@@ -44,7 +44,7 @@ firewall_iptables
   test -z "$POLICY_MARK"
   : > "$work/rules"
   firewall_iptables
-  grep -Fq -- "--ctdir ORIGINAL -j CONNMARK --set-xmark $MARK_KEEPALIVE" "$work/rules"
+  grep -Fq -- "--ctdir ORIGINAL -m connskip --connskip 2147483647 -j PPE" "$work/rules"
   # Store the literal option value; multiport validates it when installing rules.
   TCP_PORTS_KEEPALIVE='443,"$ports"'
   create_running_config >/dev/null
