@@ -16,8 +16,8 @@ mock_iptables() {
   count=$((count + 1))
   printf '%s\n' "$*" >> "$work/commands"
   [ "$count" -ne "$fail_at" ] || return 1
-  # Existing chains and missing jumps are normal, handled by -F and -A.
-  case " $* " in *' -N '*|*' -C '*) return 1 ;; esac
+  # Main chains already exist; optional PPE chains and jumps are absent.
+  case " $* " in *' -N '*|*' -C '*|*' -S '*) return 1 ;; esac
   return 0
 }
 iptables() { mock_iptables "$@"; }
@@ -32,7 +32,7 @@ for cmd in iptables ip6tables; do
       index=0
       while IFS= read -r args; do
         index=$((index + 1))
-        case " $args " in *' -N '*|*' -C '*) continue ;; esac
+        case " $args " in *' -N '*|*' -C '*|*' -S '*) continue ;; esac
         count=0 fail_at=$index
         : > "$work/commands"
         if _firewall_start "$cmd"; then

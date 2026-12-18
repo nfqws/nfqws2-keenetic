@@ -97,8 +97,12 @@ _firewall_start iptables || fail 'keepalive start failed'
 _firewall_start iptables || fail 'keepalive reapply failed'
 test "$(grep -Fc -- '-I PREROUTING -j nfqws_ppe_pre' "$work/commands")" -eq 1
 test "$(grep -Fc -- '-I FORWARD -j nfqws_ppe_fwd' "$work/commands")" -eq 1
+# A partial setup can leave a chain without its jump.
+iptables -w -t mangle -D PREROUTING -j nfqws_ppe_pre
+: > "$work/commands"
 TCP_PORTS_KEEPALIVE=
 _firewall_start iptables || fail 'disabling keepalive failed'
+grep -Fqx -- '-w -t mangle -X nfqws_ppe_pre' "$work/commands"
 test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd"
 test ! -e "$work/state/iptables:mangle:PREROUTING:nfqws_ppe_pre"
 TCP_PORTS_KEEPALIVE=443

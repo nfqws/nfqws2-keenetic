@@ -68,10 +68,6 @@ status_service() {
 }
 
 validate_config() {
-  if [ -n "${TCP_PORTS_KEEPALIVE:-}" ] && [ ! -x /bin/ndmc ]; then
-    echo 'TCP_PORTS_KEEPALIVE requires KeeneticOS with connskip/PPE support' >&2
-    return 1
-  fi
   case "$NFQWS_BASE_ARGS" in
     *--new*)
       echo "Using --new in NFQWS_BASE_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
@@ -146,18 +142,16 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  local tmp quoted_interface quoted_policy
-  case "${TCP_PORTS_KEEPALIVE:-}" in
-    *[!0-9,:]*) echo "Invalid TCP_PORTS_KEEPALIVE: $TCP_PORTS_KEEPALIVE" >&2; return 1 ;;
-  esac
+  local tmp quoted_interface quoted_policy quoted_keepalive_ports
   quoted_interface=$(quote_config_string "$ISP_INTERFACE") || return 1
   quoted_policy=$(quote_config_string "$POLICY_NAME") || return 1
+  quoted_keepalive_ports=$(quote_config_string "${TCP_PORTS_KEEPALIVE:-}") || return 1
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
   cat > "$tmp" <<EOF &&
 ISP_INTERFACE=$quoted_interface
 IPV6_ENABLED=$IPV6_ENABLED
 TCP_PORTS=$TCP_PORTS
-TCP_PORTS_KEEPALIVE=${TCP_PORTS_KEEPALIVE:-}
+TCP_PORTS_KEEPALIVE=$quoted_keepalive_ports
 UDP_PORTS=$UDP_PORTS
 POLICY_NAME=$quoted_policy
 POLICY_EXCLUDE=$POLICY_EXCLUDE
@@ -403,13 +397,7 @@ _firewall_start() {
     if [ -n "$keepalive_ports" ]; then
       _keepalive_start || return 1
     else
-      # Recover old jumps if the previous service exited before cleanup.
-      if $CMD -w -t mangle -C PREROUTING -j nfqws_ppe_pre 2>/dev/null; then
-        _remove_mangle_chain "$CMD" PREROUTING nfqws_ppe_pre || return 1
-      fi
-      if $CMD -w -t mangle -C FORWARD -j nfqws_ppe_fwd 2>/dev/null; then
-        _remove_mangle_chain "$CMD" FORWARD nfqws_ppe_fwd || return 1
-      fi
+      _keepalive_stop || return 1
     fi
   fi
   for IFACE in $ISP_INTERFACE; do
@@ -475,6 +463,17 @@ _remove_mangle_chain() {
   $CMD -w -t mangle -F "$child_chain" && $CMD -w -t mangle -X "$child_chain"
 }
 
+_keepalive_stop() {
+  local rc=0
+  if iptables -w -t mangle -S nfqws_ppe_pre >/dev/null 2>&1; then
+    _remove_mangle_chain iptables PREROUTING nfqws_ppe_pre || rc=1
+  fi
+  if iptables -w -t mangle -S nfqws_ppe_fwd >/dev/null 2>&1; then
+    _remove_mangle_chain iptables FORWARD nfqws_ppe_fwd || rc=1
+  fi
+  return "$rc"
+}
+
 _firewall_stop() {
   local CMD=$1 # iptables or ip6tables
   local CHAIN rc=0
@@ -494,12 +493,7 @@ _firewall_stop() {
     done
   done
   if [ "$CMD" = "iptables" ]; then
-    if $CMD -w -t mangle -S nfqws_ppe_pre >/dev/null 2>&1; then
-      _remove_mangle_chain "$CMD" PREROUTING nfqws_ppe_pre || rc=1
-    fi
-    if $CMD -w -t mangle -S nfqws_ppe_fwd >/dev/null 2>&1; then
-      _remove_mangle_chain "$CMD" FORWARD nfqws_ppe_fwd || rc=1
-    fi
+    _keepalive_stop || rc=1
     while $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null; do
       $CMD -w -t nat -D POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || break
     done

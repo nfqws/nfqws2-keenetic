@@ -45,6 +45,12 @@ firewall_iptables
   : > "$work/rules"
   firewall_iptables
   grep -Fq -- "--ctdir ORIGINAL -j CONNMARK --set-xmark $MARK_KEEPALIVE" "$work/rules"
+  # Store the literal option value; multiport validates it when installing rules.
+  TCP_PORTS_KEEPALIVE='443,"$ports"'
+  create_running_config >/dev/null
+  TCP_PORTS_KEEPALIVE=
+  load_running_config
+  test "$TCP_PORTS_KEEPALIVE" = '443,"$ports"'
   echo 'NFQUEUE_NUM=300' > "$RUNFILE"
   load_running_config
   test -z "$TCP_PORTS_KEEPALIVE"
