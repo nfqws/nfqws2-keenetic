@@ -176,72 +176,22 @@ kernel_modules() {
   done
   [ -n "$MODULE_DIRS" ] || MODULE_DIRS="/lib/modules/$KERNEL"
 
-  # Try to load all modules (OpenWRT or Padavan)
-  modprobe -a -q nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner >/dev/null 2>&1
+  local modules="nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner"
+  local module module_path
 
-  if [ -z "$(lsmod 2>/dev/null | grep "^xt_owner ")" ]; then
-    local owner_mod_path
-    owner_mod_path=$(find $MODULE_DIRS -name 'xt_owner.ko*' | head -n 1)
-    if [ -n "$owner_mod_path" ] && insmod "$owner_mod_path"; then
-      echo "xt_owner.ko loaded"
-    fi
-  fi
+  modprobe -a -q $modules >/dev/null 2>&1
 
-  if [ -z "$(lsmod 2>/dev/null | grep "nfnetlink_queue ")" ]; then
-    nfnetlink_mod_path=$(find $MODULE_DIRS -name "nfnetlink_queue.ko*")
+  for module in $modules nf_conntrack; do
+    # Kernels use either xt_CONNMARK or xt_connmark.
+    lsmod 2>/dev/null | grep -iq "^$module[[:space:]]" && continue
 
-    if [ -n "$nfnetlink_mod_path" ]; then
-      insmod "$nfnetlink_mod_path" >/dev/null 2>&1
-      echo "nfnetlink_queue.ko loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_multiport ")" ]; then
-    multiport_mod_path=$(find $MODULE_DIRS -name "xt_multiport.ko*")
-
-    if [ -n "$multiport_mod_path" ]; then
-      insmod "$multiport_mod_path" >/dev/null 2>&1
-      echo "xt_multiport.ko loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_connbytes ")" ]; then
-    connbytes_mod_path=$(find $MODULE_DIRS -name "xt_connbytes.ko*")
-
-    if [ -n "$connbytes_mod_path" ]; then
-      insmod "$connbytes_mod_path" >/dev/null 2>&1
-      echo "xt_connbytes.ko loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_NFQUEUE ")" ]; then
-    nfqueue_mod_path=$(find $MODULE_DIRS -name "xt_NFQUEUE.ko*")
-
-    if [ -n "$nfqueue_mod_path" ]; then
-      insmod "$nfqueue_mod_path" >/dev/null 2>&1
-      echo "xt_NFQUEUE.ko loaded"
-    else
+    module_path=$(find $MODULE_DIRS -name "$module.ko*" | head -n 1)
+    if [ -n "$module_path" ] && insmod "$module_path"; then
+      echo "${module_path##*/} loaded"
+    elif [ -z "$module_path" ] && [ "$module" = xt_NFQUEUE ]; then
       echo "Cannot find xt_NFQUEUE.ko module"
     fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_CONNMARK ")" ] && [ -z "$(lsmod 2>/dev/null | grep "xt_connmark ")" ]; then
-    connmark_mod_path=$(find $MODULE_DIRS -name "xt_CONNMARK.ko*" -o -name "xt_connmark.ko*" | head -n 1)
-
-    if [ -n "$connmark_mod_path" ]; then
-      insmod "$connmark_mod_path" >/dev/null 2>&1
-      echo "xt_connmark.ko module loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "nf_conntrack ")" ]; then
-    conntrack_mod_path=$(find $MODULE_DIRS -name "nf_conntrack.ko*" | head -n 1)
-
-    if [ -n "$conntrack_mod_path" ]; then
-      insmod "$conntrack_mod_path" >/dev/null 2>&1
-      echo "nf_conntrack.ko loaded"
-    fi
-  fi
+  done
 }
 
 _startup_args() {
