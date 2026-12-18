@@ -176,7 +176,7 @@ kernel_modules() {
   done
   [ -n "$MODULE_DIRS" ] || MODULE_DIRS="/lib/modules/$KERNEL"
 
-  local modules="nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner nf_conntrack"
+  local modules="nf_conntrack nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner"
   local module module_path
 
   modprobe -a -q $modules >/dev/null 2>&1
