@@ -90,6 +90,23 @@ RAW_SOCKET_UID=
 _firewall_start iptables || fail 'fallback firewall failed'
 test ! -e "$work/state/iptables:mangle:OUTPUT:$IPT_GROUP_OUT"
 
+# Reload keeps one PPE jump per hook; stop also cleans up after an edit.
+reset_commands
+TCP_PORTS_KEEPALIVE=443
+_firewall_start iptables || fail 'keepalive start failed'
+_firewall_start iptables || fail 'keepalive reapply failed'
+test "$(grep -Fc -- '-I PREROUTING -j nfqws_ppe_pre' "$work/commands")" -eq 1
+test "$(grep -Fc -- '-I FORWARD -j nfqws_ppe_fwd' "$work/commands")" -eq 1
+TCP_PORTS_KEEPALIVE=
+_firewall_start iptables || fail 'disabling keepalive failed'
+test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd"
+test ! -e "$work/state/iptables:mangle:PREROUTING:nfqws_ppe_pre"
+TCP_PORTS_KEEPALIVE=443
+_firewall_start iptables || fail 'enabling keepalive again failed'
+_firewall_stop iptables || fail 'keepalive stop failed'
+test -z "$(ls "$work/state")" || fail 'keepalive jumps survived stop'
+TCP_PORTS_KEEPALIVE=
+
 # Stop removes jumps from current and legacy chains.
 reset_commands
 for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \

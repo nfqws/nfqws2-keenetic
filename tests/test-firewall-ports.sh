@@ -72,4 +72,21 @@ if grep -Fq -e '-p udp' -e '-p tcp' -e '--dports' -e '--sports' "$work/commands"
   fail 'rules were created with both port lists empty'
 fi
 
-printf '%s\n' 'Firewall empty port checks passed'
+if grep -Fq -- '-j PPE' "$work/commands"; then fail 'keepalive active by default'; fi
+
+TCP_PORTS=443
+TCP_PORTS_KEEPALIVE=443,8443
+POLICY_MARK=0x123/0x0fffffff
+for POLICY_EXCLUDE in 0 1; do
+  check_start
+  match="--mark $POLICY_MARK"
+  if [ "$POLICY_EXCLUDE" = 1 ]; then match="! $match"; fi
+  grep -Fq -- "--ctdir ORIGINAL -m mark $match -j CONNMARK --set-xmark $MARK_KEEPALIVE" "$work/commands"
+  grep -Fq -- "--sports 443,8443 -m connmark --mark $MARK_KEEPALIVE -m conntrack --ctdir REPLY -m connskip" "$work/commands"
+  grep -Fq -- "--dports 443,8443 -m connmark --mark $MARK_KEEPALIVE -m conntrack --ctdir ORIGINAL -j NFQUEUE --queue-num 300" "$work/commands"
+done
+reset_commands
+_firewall_start ip6tables || fail 'IPv6 firewall start failed'
+if grep -Fq -- "$MARK_KEEPALIVE" "$work/commands"; then fail 'IPv4 keepalive affected IPv6'; fi
+
+printf '%s\n' 'Firewall port checks passed'

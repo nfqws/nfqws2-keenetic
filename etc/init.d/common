@@ -5,6 +5,8 @@ RAW_SOCKET_UID=
 MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
 MARK_PROCESSED="0x40000000/0x40000000"
+# Connection bit for forwarded IPv4 flows selected on the client SYN.
+MARK_KEEPALIVE="0x10000000/0x10000000"
 # iptables groups
 IPT_GROUP_OUT="nfqws_out"
 IPT_GROUP_POST="nfqws_post"
@@ -15,6 +17,8 @@ IPT_GROUP_NAT="nfqws_nat"
 
 load_running_config() {
   if [ -f "${RUNFILE:-}" ]; then
+    # Snapshots from older packages predate this opt-in setting.
+    TCP_PORTS_KEEPALIVE=
     . "$RUNFILE"
   fi
 }
@@ -64,6 +68,10 @@ status_service() {
 }
 
 validate_config() {
+  if [ -n "${TCP_PORTS_KEEPALIVE:-}" ] && [ ! -x /bin/ndmc ]; then
+    echo 'TCP_PORTS_KEEPALIVE requires KeeneticOS with connskip/PPE support' >&2
+    return 1
+  fi
   case "$NFQWS_BASE_ARGS" in
     *--new*)
       echo "Using --new in NFQWS_BASE_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
@@ -139,6 +147,15 @@ create_running_config() {
   fi
 
   local tmp quoted_interface quoted_policy
+  if [ -n "${TCP_PORTS_KEEPALIVE:-}" ]; then
+    case "$TCP_PORTS_KEEPALIVE" in
+      *[!0-9,:]*) echo "Invalid TCP_PORTS_KEEPALIVE: $TCP_PORTS_KEEPALIVE" >&2; return 1 ;;
+    esac
+    if [ -n "$POLICY_NAME" ] && [ -z "$POLICY_MARK" ]; then
+      echo "Cannot apply TCP_PORTS_KEEPALIVE: policy '$POLICY_NAME' was not found" >&2
+      return 1
+    fi
+  fi
   quoted_interface=$(quote_config_string "$ISP_INTERFACE") || return 1
   quoted_policy=$(quote_config_string "$POLICY_NAME") || return 1
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
@@ -146,6 +163,7 @@ create_running_config() {
 ISP_INTERFACE=$quoted_interface
 IPV6_ENABLED=$IPV6_ENABLED
 TCP_PORTS=$TCP_PORTS
+TCP_PORTS_KEEPALIVE=${TCP_PORTS_KEEPALIVE:-}
 UDP_PORTS=$UDP_PORTS
 POLICY_NAME=$quoted_policy
 POLICY_EXCLUDE=$POLICY_EXCLUDE
@@ -296,6 +314,35 @@ _startup_args() {
   echo "$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
 }
 
+_keepalive_start() {
+  local iface policy_match="" ports="$TCP_PORTS_KEEPALIVE"
+  local selected="-m connmark --mark $MARK_KEEPALIVE"
+  local ppe="-m connskip --connskip 2147483647 -j PPE"
+  if [ -n "$POLICY_MARK" ]; then
+    policy_match="-m mark --mark $POLICY_MARK"
+    if [ "${POLICY_EXCLUDE:-0}" -ne 0 ]; then
+      policy_match="-m mark ! --mark $POLICY_MARK"
+    fi
+  fi
+
+  local chain
+  for chain in nfqws_ppe_fwd nfqws_ppe_pre; do
+    iptables -w -t mangle -N "$chain" 2>/dev/null || :
+    iptables -w -t mangle -F "$chain" || return 1
+  done
+  for iface in $ISP_INTERFACE; do
+    # Routing and the outgoing interface are known in FORWARD. Only the
+    # original SYN may enroll a flow; replies reuse its connection bit.
+    iptables -w -t mangle -A nfqws_ppe_fwd -o "$iface" $CONN_CHECK -p tcp --syn -m multiport --dports "$ports" -m conntrack --ctdir ORIGINAL $policy_match -j CONNMARK --set-xmark "$MARK_KEEPALIVE" || return 1
+    iptables -w -t mangle -A nfqws_ppe_fwd -o "$iface" -p tcp -m multiport --dports "$ports" $selected -m conntrack --ctdir ORIGINAL $ppe || return 1
+    iptables -w -t mangle -A nfqws_ppe_fwd -i "$iface" -p tcp -m multiport --sports "$ports" $selected -m conntrack --ctdir REPLY $ppe || return 1
+  done
+  iptables -w -t mangle -A nfqws_ppe_pre -p tcp -m multiport --dports "$ports" $selected -m conntrack --ctdir ORIGINAL $ppe || return 1
+
+  iptables -w -t mangle -C FORWARD -j nfqws_ppe_fwd 2>/dev/null || iptables -w -t mangle -I FORWARD -j nfqws_ppe_fwd || return 1
+  iptables -w -t mangle -C PREROUTING -j nfqws_ppe_pre 2>/dev/null || iptables -w -t mangle -I PREROUTING -j nfqws_ppe_pre
+}
+
 _firewall_start() {
   local CMD=$1 # iptables or ip6tables
   local rc=0
@@ -336,7 +383,7 @@ _firewall_start() {
     $CMD -w -t mangle -A $IPT_GROUP_OUT -m owner --uid-owner "$RAW_SOCKET_UID" -m mark --mark "$MARK_PROCESSED" -j MARK --set-xmark "0x0/${MARK_PROCESSED#*/}" || return 1
     $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null || $CMD -w -t mangle -I OUTPUT -j $IPT_GROUP_OUT || return 1
   elif $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; then
-    _remove_output_chain "$CMD" || return 1
+    _remove_mangle_chain "$CMD" OUTPUT "$IPT_GROUP_OUT" || return 1
   fi
 
   if [ "$CMD" = "iptables" ]; then
@@ -356,6 +403,21 @@ _firewall_start() {
   $CMD -w -t mangle -C INPUT -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -I INPUT -j $IPT_GROUP_PRE || rc=1
   $CMD -w -t mangle -C FORWARD -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A FORWARD -j $IPT_GROUP_PRE || rc=1
 
+  local keepalive_ports=""
+  if [ "$CMD" = iptables ]; then
+    keepalive_ports="${TCP_PORTS_KEEPALIVE:-}"
+    if [ -n "$keepalive_ports" ]; then
+      _keepalive_start || return 1
+    else
+      # Recover old jumps if the previous service exited before cleanup.
+      if $CMD -w -t mangle -C PREROUTING -j nfqws_ppe_pre 2>/dev/null; then
+        _remove_mangle_chain "$CMD" PREROUTING nfqws_ppe_pre || return 1
+      fi
+      if $CMD -w -t mangle -C FORWARD -j nfqws_ppe_fwd 2>/dev/null; then
+        _remove_mangle_chain "$CMD" FORWARD nfqws_ppe_fwd || return 1
+      fi
+    fi
+  fi
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
     # POLICY_EXCLUDE=0 stores non-policy connections in connmark to skip their replies.
@@ -369,6 +431,9 @@ _firewall_start() {
     fi
 
     # NFQUEUE rules (process only packets NOT marked as processed)
+    if [ -n "$keepalive_ports" ]; then
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports "$keepalive_ports" -m connmark --mark "$MARK_KEEPALIVE" -m conntrack --ctdir ORIGINAL $JNFQ || rc=1
+    fi
     if [ -n "$UDP_PORTS" ]; then
       $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p udp -m multiport --dports $UDP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT_UDP $JNFQ || rc=1
     fi
@@ -408,12 +473,12 @@ _firewall_start() {
   return "$rc"
 }
 
-_remove_output_chain() {
-  local CMD=$1
-  while $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; do
-    $CMD -w -t mangle -D OUTPUT -j $IPT_GROUP_OUT || return 1
+_remove_mangle_chain() {
+  local CMD=$1 hook=$2 child_chain=$3
+  while $CMD -w -t mangle -C "$hook" -j "$child_chain" 2>/dev/null; do
+    $CMD -w -t mangle -D "$hook" -j "$child_chain" || return 1
   done
-  $CMD -w -t mangle -F $IPT_GROUP_OUT && $CMD -w -t mangle -X $IPT_GROUP_OUT
+  $CMD -w -t mangle -F "$child_chain" && $CMD -w -t mangle -X "$child_chain"
 }
 
 _firewall_stop() {
@@ -421,7 +486,7 @@ _firewall_stop() {
   local CHAIN rc=0
 
   if $CMD -w -t mangle -S $IPT_GROUP_OUT >/dev/null 2>&1; then
-    _remove_output_chain "$CMD" || rc=1
+    _remove_mangle_chain "$CMD" OUTPUT "$IPT_GROUP_OUT" || rc=1
   fi
 
   # Remove all possible jumps (in case of duplicates) and ignore errors if absent.
@@ -435,6 +500,12 @@ _firewall_stop() {
     done
   done
   if [ "$CMD" = "iptables" ]; then
+    if $CMD -w -t mangle -S nfqws_ppe_pre >/dev/null 2>&1; then
+      _remove_mangle_chain "$CMD" PREROUTING nfqws_ppe_pre || rc=1
+    fi
+    if $CMD -w -t mangle -S nfqws_ppe_fwd >/dev/null 2>&1; then
+      _remove_mangle_chain "$CMD" FORWARD nfqws_ppe_fwd || rc=1
+    fi
     while $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null; do
       $CMD -w -t nat -D POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || break
     done

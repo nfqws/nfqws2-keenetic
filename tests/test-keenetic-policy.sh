@@ -32,6 +32,24 @@ create_running_config >/dev/null
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1
+
+(
+  TCP_PORTS_KEEPALIVE=443
+  ndmc_cli() { :; }
+  if create_running_config >/dev/null 2>&1; then
+    echo 'keepalive accepted an unresolved policy' >&2
+    exit 1
+  fi
+  POLICY_NAME=
+  create_running_config >/dev/null
+  TCP_PORTS_KEEPALIVE=
+  load_running_config
+  test "$TCP_PORTS_KEEPALIVE" = 443
+  echo 'NFQUEUE_NUM=300' > "$RUNFILE"
+  load_running_config
+  test -z "$TCP_PORTS_KEEPALIVE"
+)
+
 # Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
