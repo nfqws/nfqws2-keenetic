@@ -36,15 +36,15 @@ firewall_iptables
 (
   TCP_PORTS_KEEPALIVE=443
   ndmc_cli() { :; }
-  if create_running_config >/dev/null 2>&1; then
-    echo 'keepalive accepted an unresolved policy' >&2
-    exit 1
-  fi
-  POLICY_NAME=
+  POLICY_NAME=missing
   create_running_config >/dev/null
   TCP_PORTS_KEEPALIVE=
   load_running_config
   test "$TCP_PORTS_KEEPALIVE" = 443
+  test -z "$POLICY_MARK"
+  : > "$work/rules"
+  firewall_iptables
+  grep -Fq -- "--ctdir ORIGINAL -j CONNMARK --set-xmark $MARK_KEEPALIVE" "$work/rules"
   echo 'NFQUEUE_NUM=300' > "$RUNFILE"
   load_running_config
   test -z "$TCP_PORTS_KEEPALIVE"

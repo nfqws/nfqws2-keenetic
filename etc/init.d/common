@@ -147,15 +147,9 @@ create_running_config() {
   fi
 
   local tmp quoted_interface quoted_policy
-  if [ -n "${TCP_PORTS_KEEPALIVE:-}" ]; then
-    case "$TCP_PORTS_KEEPALIVE" in
-      *[!0-9,:]*) echo "Invalid TCP_PORTS_KEEPALIVE: $TCP_PORTS_KEEPALIVE" >&2; return 1 ;;
-    esac
-    if [ -n "$POLICY_NAME" ] && [ -z "$POLICY_MARK" ]; then
-      echo "Cannot apply TCP_PORTS_KEEPALIVE: policy '$POLICY_NAME' was not found" >&2
-      return 1
-    fi
-  fi
+  case "${TCP_PORTS_KEEPALIVE:-}" in
+    *[!0-9,:]*) echo "Invalid TCP_PORTS_KEEPALIVE: $TCP_PORTS_KEEPALIVE" >&2; return 1 ;;
+  esac
   quoted_interface=$(quote_config_string "$ISP_INTERFACE") || return 1
   quoted_policy=$(quote_config_string "$POLICY_NAME") || return 1
   tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
