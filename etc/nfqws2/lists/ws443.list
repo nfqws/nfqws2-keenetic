@@ -1,0 +1,15 @@
+# Domains whose IPv4 addresses are fed into the dynamic ws443 ipset when
+# WS443_ENABLED=1 in nfqws2.conf (one per line; matches subdomains).
+#
+# What to add: narrow CDN/media suffixes whose TCP/443 connections stall on TLS
+# ServerHello despite regular strategies. Avoid broad domains (e.g. youtube.com,
+# google.com): matched IPs bypass PPE/FastNAT offload and cap each TCP window to
+# ~128 KiB (scale=1).
+#
+# How to find candidates: in browser DevTools -> Network look for pending/failed
+# TCP requests (http/1.1 or h2, not h3/QUIC), or briefly set LOG_LEVEL=1 with
+# LOG_DEBUG_PATH in /tmp (RAM) to spot repeated ClientHello retransmits.
+# After editing, restart S51nfqws2, retry twice (first hit feeds the ipset,
+# second uses wssize_fixer), and check `ipset list ws443`.
+googlevideo.com
+c.youtube.com

@@ -36,6 +36,9 @@ start() {
   fi
 
   start_firewall || return 1
+  if _ws443_enabled; then
+    _ws443_start_feeder
+  fi
   system_config
 
   echo 'Started NFQWS2 service'
@@ -43,6 +46,7 @@ start() {
 
 stop() {
   firewall_stop
+  _ws443_stop_feeder
 
   if ! is_running; then
     remove_running_config
@@ -67,7 +71,12 @@ case "$1" in
     status_service
     ;;
   restart)
-    stop
+    # Keep ipset entries only when the updated config still enables ws443.
+    keep_ws443=0
+    if _ws443_enabled; then
+      keep_ws443=1
+    fi
+    KEEP_WS443_IPSET="$keep_ws443" stop
     start
     ;;
   firewall_iptables)

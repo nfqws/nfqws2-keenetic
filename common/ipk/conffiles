@@ -4,3 +4,5 @@
 /opt/etc/nfqws2/lists/exclude.list
 /opt/etc/nfqws2/lists/ipset.list
 /opt/etc/nfqws2/lists/ipset_exclude.list
+/opt/etc/nfqws2/lists/ws443.list
+/opt/etc/nfqws2/lists/ws443_exclude.list
