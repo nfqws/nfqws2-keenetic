@@ -90,6 +90,57 @@ RAW_SOCKET_UID=
 _firewall_start iptables || fail 'fallback firewall failed'
 test ! -e "$work/state/iptables:mangle:OUTPUT:$IPT_GROUP_OUT"
 
+# Reload keeps one PPE jump in FORWARD; stop also cleans up after an edit.
+reset_commands
+TCP_PORTS_KEEPALIVE=443
+_firewall_start iptables || fail 'keepalive start failed'
+_firewall_start iptables || fail 'keepalive reapply failed'
+if grep -Fq -- '-I PREROUTING -j nfqws_ppe' "$work/commands"; then fail 'unexpected PPE hook in PREROUTING'; fi
+test "$(grep -Fc -- '-I FORWARD -j nfqws_ppe_fwd' "$work/commands")" -eq 1
+# A partial setup can leave a chain without its jump.
+iptables -w -t mangle -D FORWARD -j nfqws_ppe_fwd
+: > "$work/commands"
+TCP_PORTS_KEEPALIVE=
+_firewall_start iptables || fail 'disabling keepalive failed'
+grep -Fqx -- '-w -t mangle -X nfqws_ppe_fwd' "$work/commands"
+test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd"
+TCP_PORTS_KEEPALIVE=443
+_firewall_start iptables || fail 'enabling keepalive again failed'
+_firewall_stop iptables || fail 'keepalive stop failed'
+test -z "$(ls "$work/state")" || fail 'keepalive jumps survived stop'
+TCP_PORTS_KEEPALIVE=
+
+# A failed PPE reload must still reinstall all ordinary TCP and UDP queue rules.
+(
+  reset_commands
+  ISP_INTERFACE='eth0 eth1'
+  _firewall_start iptables || fail 'baseline start failed'
+  grep -F -- '-j NFQUEUE' "$work/commands" > "$work/normal-queues"
+
+  TCP_PORTS_KEEPALIVE=443
+  _firewall_start iptables || fail 'keepalive start failed'
+  check_failed_reload() {
+    : > "$work/commands"
+    if firewall_iptables; then fail 'PPE reload failure was ignored'; fi
+    grep -F -- '-j NFQUEUE' "$work/commands" > "$work/reloaded-queues" || fail 'reload left no queue rules'
+    cmp "$work/normal-queues" "$work/reloaded-queues" || fail 'reload did not restore the normal queues'
+  }
+  (
+    TCP_PORTS_KEEPALIVE=
+    iptables() {
+      [ "$*" != '-w -t mangle -D FORWARD -j nfqws_ppe_fwd' ] || return 1
+      mock_firewall iptables "$@"
+    }
+    check_failed_reload
+  )
+  iptables() {
+    case " $* " in *' -A nfqws_ppe_fwd -o eth1 '*) return 1 ;; esac
+    mock_firewall iptables "$@"
+  }
+  check_failed_reload
+  test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd" || fail 'partial PPE rules are still hooked'
+)
+
 # Stop removes jumps from current and legacy chains.
 reset_commands
 for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \

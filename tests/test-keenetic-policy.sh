@@ -32,6 +32,27 @@ create_running_config >/dev/null
 : > "$work/rules"
 firewall_iptables
 ! grep -q -- '--uid-owner' "$work/rules" || exit 1
+
+(
+  TCP_PORTS_KEEPALIVE=443
+  ndmc_cli() { :; }
+  POLICY_NAME=missing
+  create_running_config >/dev/null
+  TCP_PORTS_KEEPALIVE=
+  load_running_config
+  test "$TCP_PORTS_KEEPALIVE" = 443
+  test -z "$POLICY_MARK"
+  : > "$work/rules"
+  firewall_iptables
+  grep -Fq -- "--ctdir ORIGINAL -m connskip --connskip 2147483647 -j PPE" "$work/rules"
+  # Store the literal option value; multiport validates it when installing rules.
+  TCP_PORTS_KEEPALIVE='443,"$ports"'
+  create_running_config >/dev/null
+  TCP_PORTS_KEEPALIVE=
+  load_running_config
+  test "$TCP_PORTS_KEEPALIVE" = '443,"$ports"'
+)
+
 # Start with the preferred UID, then exercise conflicts in both passwd files.
 export account_root="$work"
 fixture_paths() {
