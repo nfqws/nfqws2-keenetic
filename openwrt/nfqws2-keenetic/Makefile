@@ -54,6 +54,10 @@ define Package/nfqws2-keenetic/postinst
 $(call nfqws2_install_hook,postinst)
 endef
 
+define Package/nfqws2-keenetic/prerm
+$(file <$(PKG_BUILD_DIR)/out/openwrt/control/prerm)
+endef
+
 define Package/nfqws2-keenetic/postrm
 $(file <$(PKG_BUILD_DIR)/out/openwrt/control/postrm)
 endef
