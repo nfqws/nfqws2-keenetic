@@ -380,7 +380,11 @@ _firewall_start() {
   if [ "$CMD" = iptables ]; then
     keepalive_ports="${TCP_PORTS_KEEPALIVE:-}"
     if [ -n "$keepalive_ports" ]; then
-      _keepalive_start || return 1
+      if ! _keepalive_start; then
+        rc=1
+        keepalive_ports=""
+        _keepalive_stop || :
+      fi
     else
       _keepalive_stop || return 1
     fi

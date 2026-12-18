@@ -110,6 +110,26 @@ _firewall_stop iptables || fail 'keepalive stop failed'
 test -z "$(ls "$work/state")" || fail 'keepalive jumps survived stop'
 TCP_PORTS_KEEPALIVE=
 
+# A failed PPE reload must still reinstall all ordinary TCP and UDP queue rules.
+(
+  reset_commands
+  ISP_INTERFACE='eth0 eth1'
+  _firewall_start iptables || fail 'baseline start failed'
+  grep -F -- '-j NFQUEUE' "$work/commands" > "$work/normal-queues"
+
+  TCP_PORTS_KEEPALIVE=443
+  _firewall_start iptables || fail 'keepalive start failed'
+  iptables() {
+    case " $* " in *' -A nfqws_ppe_fwd -o eth1 '*) return 1 ;; esac
+    mock_firewall iptables "$@"
+  }
+  : > "$work/commands"
+  if firewall_iptables; then fail 'PPE reload failure was ignored'; fi
+  grep -F -- '-j NFQUEUE' "$work/commands" > "$work/reloaded-queues" || fail 'reload left no queue rules'
+  cmp "$work/normal-queues" "$work/reloaded-queues" || fail 'reload did not restore the normal queues'
+  test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd" || fail 'partial PPE rules are still hooked'
+)
+
 # Stop removes jumps from current and legacy chains.
 reset_commands
 for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \
