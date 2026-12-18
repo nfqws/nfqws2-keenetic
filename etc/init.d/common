@@ -179,7 +179,7 @@ kernel_modules() {
   # Try to load all modules (OpenWRT or Padavan)
   modprobe -a -q nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner >/dev/null 2>&1
 
-  if ! grep -qx owner /proc/net/ip_tables_matches 2>/dev/null; then
+  if [ -z "$(lsmod 2>/dev/null | grep "^xt_owner ")" ]; then
     local owner_mod_path
     owner_mod_path=$(find $MODULE_DIRS -name 'xt_owner.ko*' | head -n 1)
     if [ -n "$owner_mod_path" ] && insmod "$owner_mod_path"; then
