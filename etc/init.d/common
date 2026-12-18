@@ -386,7 +386,7 @@ _firewall_start() {
         _keepalive_stop || :
       fi
     else
-      _keepalive_stop || return 1
+      _keepalive_stop || rc=1
     fi
   fi
   for IFACE in $ISP_INTERFACE; do

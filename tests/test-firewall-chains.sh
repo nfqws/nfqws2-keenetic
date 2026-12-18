@@ -119,14 +119,25 @@ TCP_PORTS_KEEPALIVE=
 
   TCP_PORTS_KEEPALIVE=443
   _firewall_start iptables || fail 'keepalive start failed'
+  check_failed_reload() {
+    : > "$work/commands"
+    if firewall_iptables; then fail 'PPE reload failure was ignored'; fi
+    grep -F -- '-j NFQUEUE' "$work/commands" > "$work/reloaded-queues" || fail 'reload left no queue rules'
+    cmp "$work/normal-queues" "$work/reloaded-queues" || fail 'reload did not restore the normal queues'
+  }
+  (
+    TCP_PORTS_KEEPALIVE=
+    iptables() {
+      [ "$*" != '-w -t mangle -D FORWARD -j nfqws_ppe_fwd' ] || return 1
+      mock_firewall iptables "$@"
+    }
+    check_failed_reload
+  )
   iptables() {
     case " $* " in *' -A nfqws_ppe_fwd -o eth1 '*) return 1 ;; esac
     mock_firewall iptables "$@"
   }
-  : > "$work/commands"
-  if firewall_iptables; then fail 'PPE reload failure was ignored'; fi
-  grep -F -- '-j NFQUEUE' "$work/commands" > "$work/reloaded-queues" || fail 'reload left no queue rules'
-  cmp "$work/normal-queues" "$work/reloaded-queues" || fail 'reload did not restore the normal queues'
+  check_failed_reload
   test ! -e "$work/state/iptables:mangle:FORWARD:nfqws_ppe_fwd" || fail 'partial PPE rules are still hooked'
 )
 
