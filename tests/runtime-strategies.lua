@@ -198,7 +198,7 @@ check('UDP 443 independent handlers survive circular on every strategy',function
         autostate=nil
         for c=1,3 do
             local d=connection(true,kind,string.rep('x',120))
-            for n=1,4 do
+            for n=1,10 do
                 d.track.pos.direct.pcounter=n
                 sent={}
                 execute(d,plan)
@@ -213,7 +213,7 @@ check('QUIC incoming reply resets failures without sending packets',function()
     autostate=nil
     local plan=PLANS.NFQWS_ARGS_QUIC
     local d=connection(true,'unknown','encrypted data')
-    d.track.pos.direct.pcounter=4
+    d.track.pos.direct.pcounter=10
     execute(d,plan)
     local h=assert(host_state(plan), 'unknown UDP payload did not reach circular')
     assert(h.failure_counter==1)
