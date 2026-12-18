@@ -51,9 +51,6 @@ firewall_iptables
   TCP_PORTS_KEEPALIVE=
   load_running_config
   test "$TCP_PORTS_KEEPALIVE" = '443,"$ports"'
-  echo 'NFQUEUE_NUM=300' > "$RUNFILE"
-  load_running_config
-  test -z "$TCP_PORTS_KEEPALIVE"
 )
 
 # Start with the preferred UID, then exercise conflicts in both passwd files.

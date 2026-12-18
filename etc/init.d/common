@@ -15,8 +15,6 @@ IPT_GROUP_NAT="nfqws_nat"
 
 load_running_config() {
   if [ -f "${RUNFILE:-}" ]; then
-    # Snapshots from older packages predate this opt-in setting.
-    TCP_PORTS_KEEPALIVE=
     . "$RUNFILE"
   fi
 }
