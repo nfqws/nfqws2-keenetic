@@ -11,29 +11,22 @@ echo "$$" > "$PIDFILE"
 trap 'rm -f "$PIDFILE"; exit 0' TERM INT
 
 while true; do
-  batch=""
-  set --
-  for f in "$DIR"/ip_*; do
-    [ -e "$f" ] || break
-    set -- "$@" "$f"
-    ip="${f##*/ip_}"
-    case "$ip" in
-      *[!0-9.]*|''|*..*|.*|*.) continue ;;
-      *.*.*.*) ;;
-      *) continue ;;
-    esac
-    if ipset test ws443_exclude "$ip" 2>/dev/null; then
-      continue
-    fi
-    # Rely on the set's default timeout configured by ipset create in S51nfqws2.
-    batch="${batch}add ws443 ${ip}
-"
-  done
-  if [ "$#" -gt 0 ]; then
+  set -- "$DIR"/ip_*
+  if [ -e "$1" ]; then
+    for f in "$@"; do
+      ip="${f##*/ip_}"
+      case "$ip" in
+        *[!0-9.]*|''|*..*|.*|*.) continue ;;
+        *.*.*.*) ;;
+        *) continue ;;
+      esac
+      if ipset test ws443_exclude "$ip" 2>/dev/null; then
+        continue
+      fi
+      # Rely on the set's default timeout configured by ipset create in S51nfqws2.
+      printf 'add ws443 %s\n' "$ip"
+    done | ipset -exist restore 2>/dev/null || true
     rm -f "$@"
   fi
-  if [ -n "$batch" ]; then
-    printf '%s' "$batch" | ipset -exist restore 2>/dev/null || true
-  fi
-  sleep 1
+  usleep 200000 2>/dev/null || sleep 1
 done

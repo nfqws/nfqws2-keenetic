@@ -7,7 +7,7 @@ MARK_EXCLUDE="0x20000000/0x20000000"
 MARK_PROCESSED="0x40000000/0x40000000"
 # Targeted wssize_fixer (ws443) mark and paths
 MARK_WS443="0x10000000/0x10000000"
-WS443_DEFAULT_TIMEOUT="7200"
+WS443_DEFAULT_TIMEOUT="86400"
 _WS443_PID_BASE="${PIDFILE:-/opt/var/run/nfqws2.pid}"
 _WS443_CONF_DIR="${CONFFILE%/*}"
 WS443_RUN_DIR="${_WS443_PID_BASE%/*}/ws443"
@@ -295,47 +295,42 @@ create ws443_exclude hash:net
 }
 
 _ws443_rule() {
-  local mode="$1" chain="$2"
-  shift 2
-  case "$mode" in
-    ins)
-      iptables -w -t mangle -C "$chain" "$@" 2>/dev/null ||
-        iptables -w -t mangle -I "$chain" 1 "$@"
-      ;;
-    app)
-      iptables -w -t mangle -C "$chain" "$@" 2>/dev/null ||
-        iptables -w -t mangle -A "$chain" "$@"
-      ;;
-    del)
-      while iptables -w -t mangle -D "$chain" "$@" 2>/dev/null; do
-        :
-      done
-      ;;
-  esac
+  local op="$1" place="$2" chain="$3"
+  shift 3
+  if [ "$op" = "del" ]; then
+    while iptables -w -t mangle -D "$chain" "$@" 2>/dev/null; do
+      :
+    done
+    return 0
+  fi
+  if iptables -w -t mangle -C "$chain" "$@" 2>/dev/null; then
+    return 0
+  fi
+  if [ "$place" = "ins" ]; then
+    iptables -w -t mangle -I "$chain" 1 "$@"
+  else
+    iptables -w -t mangle -A "$chain" "$@"
+  fi
 }
 
 _ws443_apply_rules() {
-  local op="$1" rc=0 ins_op="ins" app_op="app" iface mark_val="${MARK_WS443%%/*}"
-  if [ "$op" = "del" ]; then
-    ins_op="del"
-    app_op="del"
-  fi
+  local op="$1" rc=0 iface mark_val="${MARK_WS443%%/*}"
   # Keep matching flows out of Keenetic PPE/FastNAT so wssize_fixer sees every
   # outgoing packet without disabling hardware acceleration for the rest of LAN.
   if [ -x /bin/ndmc ]; then
-    _ws443_rule "$ins_op" PREROUTING -i br+ -p tcp --dport 443 \
+    _ws443_rule "$op" ins PREROUTING -i br+ -p tcp --dport 443 \
       -m set --match-set ws443 dst -j PPE || rc=1
   fi
   for iface in $ISP_INTERFACE; do
     if [ -x /bin/ndmc ]; then
-      _ws443_rule "$ins_op" PREROUTING -i "$iface" -p tcp --sport 443 \
+      _ws443_rule "$op" ins PREROUTING -i "$iface" -p tcp --sport 443 \
         -m set --match-set ws443 src -j PPE || rc=1
-      _ws443_rule "$ins_op" FORWARD -i "$iface" -o br+ -p tcp --sport 443 \
+      _ws443_rule "$op" ins FORWARD -i "$iface" -o br+ -p tcp --sport 443 \
         -m set --match-set ws443 src -j PPE || rc=1
-      _ws443_rule "$ins_op" FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
+      _ws443_rule "$op" ins FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
         -m set --match-set ws443 dst -j PPE || rc=1
     fi
-    _ws443_rule "$app_op" FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
+    _ws443_rule "$op" app FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
       -m set --match-set ws443 dst -j MARK --or-mark "$mark_val" || rc=1
   done
   return "$rc"
@@ -385,11 +380,15 @@ _startup_args() {
     args="$args --lua-desync=wssize_fixer:dir=out:wsize=1:scale=1"
     args="$args --payload=tls_client_hello $ws443_desync --new"
     # Impossible hostname prevents matching all traffic if ws443.list is empty.
-    args="$args --name=ws443_feed --filter-l3=ipv4 --filter-tcp=443 --filter-l7=tls"
-    args="$args --hostlist-domains=@&() --hostlist=$WS443_LIST"
+    local ws443_tls_match="--filter-l3=ipv4 --filter-tcp=443 --filter-l7=tls --hostlist-domains=@&() --hostlist=$WS443_LIST"
+    args="$args --name=ws443_feed $ws443_tls_match"
     args="$args --hostlist-exclude=${_WS443_CONF_DIR}/lists/exclude.list"
-    args="$args --ipset-exclude=${_WS443_CONF_DIR}/lists/ipset_exclude.list"
+    args="$args --ipset-exclude=${_WS443_CONF_DIR}/lists/ipset_exclude.list --ipset-exclude=$WS443_EXCLUDE"
     args="$args --payload=tls_client_hello --lua-desync=ws443_feed $ws443_desync --new"
+    # Excluded subnets (e.g. ISP GGC caches) skip ws443_feed drop/RST while still
+    # getting the ws443 desync strategy.
+    args="$args --name=ws443_excl $ws443_tls_match --ipset=$WS443_EXCLUDE"
+    args="$args --payload=tls_client_hello $ws443_desync --new"
   fi
 
   # UDP
