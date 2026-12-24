@@ -6,6 +6,12 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Supply the packaged nfqws2 and zapret-lib.lua[.gz] to include Lua checks.
+if [ "$#" -gt 0 ]; then
+  WRITABLE="$work" "$1" --interpreter --lua-init="@$2" \
+    --lua-init="@$repo/common/ws443-feed.lua" --lua-init="@$repo/tests/ws443-feed.lua"
+fi
+
 mkdir -p "$work/etc/nfqws2/lists" "$work/etc/nfqws2/lua"
 mkdir -p "$work/var/run" "$work/bin" "$work/state"
 CONFFILE="$work/etc/nfqws2/nfqws2.conf"
@@ -197,7 +203,7 @@ if [ "\$1" = "test" ] && [ "\$2" = "ws443_exclude" ]; then
 fi
 if [ "\$1" = "-exist" ] && [ "\$2" = "restore" ]; then
   cat >> "$work/feeder_restored"
-  exit 0
+  exit "\${RESTORE_RC:-0}"
 fi
 exit 0
 EOF
@@ -208,12 +214,18 @@ EOF
 chmod +x "$work/bin/ipset" "$work/bin/usleep"
 
 : > "$work/feeder_restored"
-for suffix in 173.194.160.130 5.187.84.17 1.2..3 'bad;rm' ''; do
+for suffix in 173.194.160.130 5.187.84.17 1.2..3 1.2.3.256 1.2.3.4.5 'bad;rm' ''; do
   : > "$work/feed/ip_$suffix"
 done
 
-PATH="$work/bin:$PATH" WS443_DIR="$work/feed" WS443_PIDFILE="$work/feeder.pid" \
-  sh "$WS443_FEEDER"
+run_feeder() {
+  PATH="$work/bin:$PATH" WS443_DIR="$work/feed" WS443_PIDFILE="$work/feeder.pid" \
+    sh "$WS443_FEEDER"
+}
+RESTORE_RC=1 run_feeder
+test -f "$work/feed/ip_173.194.160.130" || fail 'lost marker on ipset failure'
+: > "$work/feeder_restored"
+run_feeder
 
 test "$(cat "$work/feeder_restored")" = 'add ws443 173.194.160.130' ||
   fail "unexpected feeder restore payload: $(cat "$work/feeder_restored")"

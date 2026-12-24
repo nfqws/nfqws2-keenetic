@@ -10,23 +10,34 @@ PIDFILE="${WS443_PIDFILE:-/opt/var/run/ws443-feeder.pid}"
 echo "$$" > "$PIDFILE"
 trap 'rm -f "$PIDFILE"; exit 0' TERM INT
 
+# One malformed marker must not block retries for the whole batch.
+valid_ipv4() {
+  local IFS=. octet
+  case "$1" in
+    *[!0-9.]*|*.|0.0.0.0) return 1 ;;
+  esac
+  set -- $1
+  [ "$#" -eq 4 ] || return 1
+  for octet in "$@"; do
+    case "$octet" in
+      ''|0?*|????*) return 1 ;;
+    esac
+    [ "$octet" -le 255 ] || return 1
+  done
+}
+
 while true; do
   set -- "$DIR"/ip_*
   if [ -e "$1" ]; then
     for f in "$@"; do
       ip="${f##*/ip_}"
-      case "$ip" in
-        *[!0-9.]*|''|*..*|.*|*.) continue ;;
-        *.*.*.*) ;;
-        *) continue ;;
-      esac
+      valid_ipv4 "$ip" || continue
       if ipset test ws443_exclude "$ip" 2>/dev/null; then
         continue
       fi
       # Rely on the set's default timeout configured by ipset create in S51nfqws2.
       printf 'add ws443 %s\n' "$ip"
-    done | ipset -exist restore 2>/dev/null || true
-    rm -f "$@"
+    done | ipset -exist restore && rm -f "$@"
   fi
   usleep 200000 2>/dev/null || sleep 1
 done
