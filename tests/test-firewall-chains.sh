@@ -135,6 +135,7 @@ test -z "$(ls "$work/state")" || fail 'IPv6 jumps survived stop after a failed s
 # The init command must roll back a partial start on either firewall failure.
 start_with_firewall_error() (
   set +eu
+  sleep() { :; }
   . "$repo/etc/init.d/common"
   kernel_modules() { :; }
   ndmc_cli() { :; }
