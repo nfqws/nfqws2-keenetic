@@ -364,6 +364,27 @@ LOG_LEVEL=0|1
    > -A nfqws_post -o eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --dports 443,2053,2083,2087,2096,8443 -m tcp --tcp-flags RST RST -j NFQUEUE --queue-num 300 --queue-bypass
    > ```
 
+### Отладочные скрипты
+
+Скрипты из [каталога диагностики](diagnostics/) в пакет не входят.
+Выберите файл `.sh` и откройте одноимённую инструкцию `.md` с примерами запуска.
+Чтобы посмотреть справку на роутере, введите имя файла с расширением по запросу.
+Для загрузки нужен `wget` с поддержкой HTTPS и доверенные корневые сертификаты.
+
+```sh
+(
+    printf 'Script (.sh): '
+    read -r name || exit 1
+    case "$name" in */*|*[!a-z0-9.-]*) exit 1 ;; *.sh) ;; *) exit 1 ;; esac
+    file=$(mktemp) || exit 1
+    trap 'rm -f "$file"' EXIT
+    wget -O "$file" "https://raw.githubusercontent.com/nfqws/nfqws2-keenetic/master/diagnostics/$name" &&
+        sh "$file" --help
+)
+```
+
+Для регулярных проверок сохраните проверенную копию скрипта на устройстве.
+
 ### Как убедиться, что настройка даёт результат
 
 Проверка доступности легко обманывает. Ниже — наблюдения, собранные при настройке
