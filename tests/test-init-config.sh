@@ -16,6 +16,7 @@ reset_args() {
   NFQWS_ARGS_UDP=
   NFQWS_EXTRA_ARGS=
   NFQWS_ARGS_IPSET=
+  WS443_DESYNC=
 }
 reset_args
 validate_config
@@ -23,7 +24,8 @@ NFQWS_ARGS='--filter-tcp=443
 --lua-desync=fake:blob=0x00000000'
 validate_config
 
-for name in NFQWS_BASE_ARGS NFQWS_ARGS NFQWS_ARGS_QUIC NFQWS_ARGS_UDP NFQWS_EXTRA_ARGS NFQWS_ARGS_IPSET; do
+for name in NFQWS_BASE_ARGS NFQWS_ARGS NFQWS_ARGS_QUIC NFQWS_ARGS_UDP \
+  NFQWS_EXTRA_ARGS NFQWS_ARGS_IPSET WS443_DESYNC; do
   reset_args
   # Names come only from the fixed list above.
   eval "$name='--filter-tcp=443
@@ -52,7 +54,8 @@ for LOG_LEVEL in '' 0 1; do
   test "$debug" = "$expected" || { echo "LOG_LEVEL='$LOG_LEVEL': expected '$expected', got '$debug'" >&2; exit 1; }
 done
 
-for name in NFQWS_BASE_ARGS NFQWS_ARGS_CUSTOM NFQWS_ARGS_UDP NFQWS_ARGS_QUIC NFQWS_ARGS_IPSET NFQWS_ARGS NFQWS_EXTRA_ARGS; do
+for name in NFQWS_BASE_ARGS NFQWS_ARGS_CUSTOM NFQWS_ARGS_UDP \
+  NFQWS_ARGS_QUIC NFQWS_ARGS_IPSET NFQWS_ARGS NFQWS_EXTRA_ARGS WS443_DESYNC; do
   if (export "$name=--uid=42:42"; RAW_SOCKET_UID=1234; validate_config) 2> "$work/error"; then exit 1; fi
   grep -q 'Remove --user/--uid' "$work/error"
 done

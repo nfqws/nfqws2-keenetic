@@ -31,6 +31,8 @@ for arch in arm64 arm mips64 mipselsf mipssf x86 x86_64; do
 done
 make entware openwrt >build.log 2>&1 || { cat build.log; exit 1; }
 version=$(cat VERSION)
+ws443_lists=(lists/ws443.list lists/ws443_exclude.list)
+ws443_files=("${ws443_lists[@]}" lua/ws443-feed.lua ws443-feeder.sh)
 for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch64-3.10:arm64'; do
     IFS=: read -r dir package arch <<< "$entry"
     mkdir unpack
@@ -41,6 +43,13 @@ for entry in 'mipsel:mipsel-3.4:mipselsf' 'mips:mips-3.4:mipssf' 'aarch64:aarch6
     cmp "fixture/$arch/binaries/linux-${dir/aarch64/arm64}/nfqws2" unpack/opt/usr/bin/nfqws2
     test -x unpack/opt/usr/bin/nfqws2
     cmp fixture/arm64/lua/zapret-lib.lua.gz unpack/opt/etc/nfqws2/lua/zapret-lib.lua.gz
+    for f in "${ws443_files[@]}"; do
+        test -f "unpack/opt/etc/nfqws2/$f"
+    done
+    test -x unpack/opt/etc/nfqws2/ws443-feeder.sh
+    for f in "${ws443_lists[@]}"; do
+        grep -qx "/opt/etc/nfqws2/$f" unpack/conffiles
+    done
     rm -rf unpack
 done
 for f in out/*.ipk out/*/control.tar.gz out/*/data.tar.gz; do
@@ -60,6 +69,13 @@ for dir in out/all/data/opt out/openwrt/data; do
         cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
     done
 done
+for f in "${ws443_files[@]}"; do
+    test ! -e "out/openwrt/data/etc/nfqws2/$f"
+done
+if grep -q 'ws443' out/openwrt/control/conffiles; then
+    echo 'OpenWrt conffiles must not reference ws443 lists' >&2
+    exit 1
+fi
 # Exercise the SDK recipes on the same build directory used for both formats.
 sed -En '/^define (nfqws2_install_hook|Package\/nfqws2-keenetic\/(install|preinst|postinst))$/,/^endef$/p' \
     "$repo/openwrt/nfqws2-keenetic/Makefile" > sdk-install.mk

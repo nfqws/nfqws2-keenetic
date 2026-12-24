@@ -18,7 +18,7 @@ _prepare_bins:
 _conffiles:
 	cp common/ipk/conffiles out/$(BUILD_DIR)/control/conffiles
 	@if [[ "$(BUILD_DIR)" == "openwrt" ]]; then \
-		sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/control/conffiles; \
+		sed -i -E "/\/ws443(_exclude)?\.list$$/d; s#/opt/#/#g" out/$(BUILD_DIR)/control/conffiles; \
 	fi
 
 _control:
@@ -115,6 +115,10 @@ _ipk:
 
 	make _lua
 
+	cp common/ws443-feed.lua out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/lua/
+	cp common/ws443-feeder.sh out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/
+	chmod +x out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/ws443-feeder.sh
+
 	cd out/$(BUILD_DIR)/data && tar czvf ../data.tar.gz --owner=0 --group=0 --numeric-owner .
 
 	# ipk
@@ -133,6 +137,10 @@ _apk:
 	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/init.d
 
 	cp -r etc/nfqws2 out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2
+	@if [[ "$(BUILD_DIR)" == "openwrt" ]]; then \
+		rm -f out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/lists/ws443.list \
+			out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/lists/ws443_exclude.list; \
+	fi
 	sed -i -E "s#/opt/#/#g" out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/nfqws2.conf
 	make _startup
 	make _binary-multi

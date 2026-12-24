@@ -5,6 +5,18 @@ RAW_SOCKET_UID=
 MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
 MARK_PROCESSED="0x40000000/0x40000000"
+# Targeted wssize_fixer (ws443) mark and paths
+MARK_WS443="0x10000000/0x10000000"
+WS443_DEFAULT_TIMEOUT="86400"
+_WS443_PID_BASE="${PIDFILE:-/opt/var/run/nfqws2.pid}"
+_WS443_CONF_DIR="${CONFFILE%/*}"
+WS443_RUN_DIR="${_WS443_PID_BASE%/*}/ws443"
+WS443_PIDFILE="${_WS443_PID_BASE%/*}/ws443-feeder.pid"
+WS443_FEEDER="${_WS443_CONF_DIR}/ws443-feeder.sh"
+WS443_LUA="${_WS443_CONF_DIR}/lua/ws443-feed.lua"
+WS443_LIST="${_WS443_CONF_DIR}/lists/ws443.list"
+WS443_EXCLUDE="${_WS443_CONF_DIR}/lists/ws443_exclude.list"
+WS443_DESYNC_DEFAULT="--lua-desync=fake:blob=0x00000000:tcp_ack=-66000:tls_mod=rnd,dupsid,sni=www.google.com:repeats=2 --lua-desync=multisplit:pos=1,midsld"
 # iptables groups
 IPT_GROUP_OUT="nfqws_out"
 IPT_GROUP_POST="nfqws_post"
@@ -100,12 +112,31 @@ validate_config() {
       return 1
       ;;
   esac
+  case "${WS443_DESYNC:-}" in
+    *--new*)
+      echo "Using --new in WS443_DESYNC is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+
+  case "${WS443_ENABLED:-0}" in
+    ''|*[!0-9]*)
+      echo "WS443_ENABLED must be 0 or 1" >&2
+      return 1
+      ;;
+  esac
+  case "${WS443_TIMEOUT:-$WS443_DEFAULT_TIMEOUT}" in
+    ''|*[!0-9]*|0)
+      echo "WS443_TIMEOUT must be a positive integer" >&2
+      return 1
+      ;;
+  esac
 
   if [ -n "$RAW_SOCKET_UID" ]; then
     local opt
     # getopt_long_only also accepts one dash and unambiguous prefixes.
     for opt in $NFQWS_BASE_ARGS $NFQWS_ARGS_CUSTOM $NFQWS_ARGS_UDP $NFQWS_ARGS_QUIC \
-               $NFQWS_ARGS_IPSET $NFQWS_ARGS $NFQWS_EXTRA_ARGS; do
+               $NFQWS_ARGS_IPSET $NFQWS_ARGS $NFQWS_EXTRA_ARGS ${WS443_DESYNC:-}; do
       case "${opt%%=*}" in
         --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
           echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
@@ -152,6 +183,8 @@ POLICY_EXCLUDE=$POLICY_EXCLUDE
 POLICY_MARK="$POLICY_MARK"
 NFQUEUE_NUM=$NFQUEUE_NUM
 RAW_SOCKET_UID=$RAW_SOCKET_UID
+WS443_ENABLED=${WS443_ENABLED:-0}
+WS443_TIMEOUT=${WS443_TIMEOUT:-$WS443_DEFAULT_TIMEOUT}
 EOF
     chmod +r "$tmp" &&
     mv -f "$tmp" "$RUNFILE" || {
@@ -192,6 +225,138 @@ kernel_modules() {
   done
 }
 
+_ws443_enabled() {
+  [ "${WS443_ENABLED:-0}" -ne 0 ] 2>/dev/null &&
+    [ -f "$WS443_LUA" ] && [ -x "$WS443_FEEDER" ]
+}
+
+_ws443_was_active() {
+  _ws443_enabled || [ -f "$WS443_PIDFILE" ] || {
+    [ -r "${RUNFILE:-}" ] && grep -q '^WS443_ENABLED=[1-9]' "$RUNFILE" 2>/dev/null
+  }
+}
+
+_ws443_feeder_running() {
+  [ -f "$WS443_PIDFILE" ] || return 1
+  WS443_PID_SAVED=$(cat "$WS443_PIDFILE" 2>/dev/null)
+  case "$WS443_PID_SAVED" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$WS443_PID_SAVED" -gt 0 ] || return 1
+  # Compare argv[1] because argv[0] is the shell interpreter for a script.
+  local argv1
+  argv1=$(tr '\0' '\n' 2>/dev/null < "/proc/$WS443_PID_SAVED/cmdline" | sed -n '2p')
+  [ "$argv1" = "$WS443_FEEDER" ]
+}
+
+_ws443_wait_feeder() {
+  local expected=$1 remaining=20 running
+  while :; do
+    running=0
+    _ws443_feeder_running && running=1
+    [ "$running" = "$expected" ] && return 0
+    [ "$remaining" -gt 0 ] || return 1
+    if usleep 100000 2>/dev/null; then
+      remaining=$((remaining - 1))
+    else
+      sleep 1
+      remaining=$((remaining - 10))
+    fi
+  done
+}
+
+_ws443_start_feeder() {
+  _ws443_feeder_running && return 0
+  (
+    trap '' HUP
+    export WS443_DIR="$WS443_RUN_DIR" WS443_PIDFILE
+    exec "$WS443_FEEDER"
+  ) >/dev/null 2>&1 &
+  _ws443_wait_feeder 1
+}
+
+_ws443_stop_feeder() {
+  local had_ws443=0
+  _ws443_was_active && had_ws443=1
+  if _ws443_feeder_running; then
+    kill -15 "$WS443_PID_SAVED" 2>/dev/null || true
+    _ws443_wait_feeder 0 || {
+      echo 'Не удалось остановить ws443-feeder за 2 секунды' >&2
+      return 1
+    }
+  fi
+  rm -f "$WS443_PIDFILE" "$WS443_RUN_DIR"/ip_* 2>/dev/null || true
+  # Only touch ipsets when ws443 was owned by this service instance.
+  if [ "$had_ws443" -eq 1 ] && [ "${KEEP_WS443_IPSET:-0}" != "1" ]; then
+    _ws443_destroy_ipsets
+  fi
+}
+
+_ws443_destroy_ipsets() {
+  if command -v ipset >/dev/null 2>&1; then
+    ipset destroy ws443 2>/dev/null || true
+    ipset destroy ws443_exclude 2>/dev/null || true
+  fi
+}
+
+_ws443_ensure_ipsets() {
+  command -v ipset >/dev/null 2>&1 || return 1
+  local timeout="${WS443_TIMEOUT:-$WS443_DEFAULT_TIMEOUT}"
+  local tmp="ws443_excl_$$" batch rc=0
+  # The dynamic set survives restarts. Replace static exclusions even when empty.
+  batch=$(awk -v tmp="$tmp" '
+    { sub(/\r$/, "") }
+    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { print "add", tmp, $1 }
+  ' "$WS443_EXCLUDE" "$_WS443_CONF_DIR/lists/ipset_exclude.list") || return 1
+  ipset create "$tmp" hash:net || return 1
+  ipset -exist restore <<EOF && ipset swap "$tmp" ws443_exclude || rc=1
+create ws443 hash:ip timeout $timeout
+create ws443_exclude hash:net
+$batch
+EOF
+  ipset destroy "$tmp" || return 1
+  return "$rc"
+}
+
+_ws443_rule() {
+  local op="$1" chain="$2"
+  shift 2
+  if [ "$op" = "del" ]; then
+    while iptables -w -t mangle -D "$chain" "$@" 2>/dev/null; do
+      :
+    done
+    return 0
+  fi
+  if iptables -w -t mangle -C "$chain" "$@" 2>/dev/null; then
+    return 0
+  fi
+  iptables -w -t mangle -I "$chain" 1 "$@"
+}
+
+_ws443_apply_rules() {
+  local op="$1" rc=0 iface policy=""
+  if [ -n "$POLICY_MARK" ]; then
+    policy="-m mark --mark $POLICY_MARK"
+    if [ "${POLICY_EXCLUDE:-0}" -ne 0 ]; then
+      policy="-m mark ! --mark $POLICY_MARK"
+    fi
+  fi
+
+  # Insert in reverse order. Only FORWARD knows the selected WAN on the SYN.
+  # Both directions can use the connection bit thereafter, even before routing.
+  if [ -x /bin/ndmc ]; then
+    _ws443_rule "$op" PREROUTING -p tcp -m connmark --mark "$MARK_WS443" -j PPE || rc=1
+    _ws443_rule "$op" FORWARD -p tcp -m connmark --mark "$MARK_WS443" -j PPE || rc=1
+  fi
+  for iface in $ISP_INTERFACE; do
+    _ws443_rule "$op" FORWARD -i br+ -o "$iface" -p tcp --dport 443 --syn \
+      -m conntrack ! --ctstatus CONFIRMED \
+      $policy -m set --match-set ws443 dst -m set ! --match-set ws443_exclude dst \
+      -j CONNMARK --set-xmark "$MARK_WS443" || rc=1
+  done
+  return "$rc"
+}
+
 _startup_args() {
   local fastpath_workaround=
   case "$NFQWS_BASE_ARGS" in
@@ -200,6 +365,10 @@ _startup_args() {
   esac
 
   local args="--qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
+
+  if _ws443_enabled; then
+    args="$args --writable=$WS443_RUN_DIR --lua-init=@$WS443_LUA"
+  fi
 
   # Fix bind multiple interfaces
   local iface_count=$(echo $ISP_INTERFACE | wc -w)
@@ -222,6 +391,25 @@ _startup_args() {
   # Custom args
   if [ -n "$NFQWS_ARGS_CUSTOM" ]; then
     args="$args $NFQWS_ARGS_CUSTOM --new"
+  fi
+
+  # Targeted TCP/443 wssize_fixer (single queue, preserves PQ TLS reassembly)
+  if _ws443_enabled; then
+    local ws443_desync="${WS443_DESYNC:-$WS443_DESYNC_DEFAULT}"
+    args="$args --name=ws443 --filter-l3=ipv4 --filter-tcp=443 --filter-mark=$MARK_WS443"
+    args="$args --in-range=x --out-range=a --payload=all"
+    args="$args --lua-desync=wssize_fixer:dir=out:wsize=1:scale=1"
+    args="$args --payload=tls_client_hello $ws443_desync --new"
+    # Impossible hostname prevents matching all traffic if ws443.list is empty.
+    local ws443_tls_match="--filter-l3=ipv4 --filter-tcp=443 --filter-l7=tls --hostlist-domains=@&() --hostlist=$WS443_LIST"
+    ws443_tls_match="$ws443_tls_match --hostlist-exclude=${_WS443_CONF_DIR}/lists/exclude.list"
+    ws443_tls_match="$ws443_tls_match --ipset-exclude=${_WS443_CONF_DIR}/lists/ipset_exclude.list"
+    args="$args --name=ws443_feed $ws443_tls_match --ipset-exclude=$WS443_EXCLUDE"
+    args="$args --payload=tls_client_hello --lua-desync=ws443_feed $ws443_desync --new"
+    # Excluded subnets (e.g. ISP GGC caches) skip ws443_feed drop/RST while still
+    # getting the ws443 desync strategy.
+    args="$args --name=ws443_excl $ws443_tls_match --ipset=$WS443_EXCLUDE --ipset-ip=0.0.0.0"
+    args="$args --payload=tls_client_hello $ws443_desync --new"
   fi
 
   # UDP
@@ -312,8 +500,22 @@ _firewall_start() {
   $CMD -w -t mangle -C INPUT -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -I INPUT -j $IPT_GROUP_PRE || rc=1
   $CMD -w -t mangle -C FORWARD -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A FORWARD -j $IPT_GROUP_PRE || rc=1
 
+  if [ "$CMD" = "iptables" ] && _ws443_enabled; then
+    _ws443_ensure_ipsets || rc=1
+    _ws443_apply_rules add || rc=1
+  fi
+
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
+    if [ "$CMD" = "iptables" ] && _ws443_enabled; then
+      # Window scale is fixed at SYN. Keep compensating every outgoing ACK
+      # even after the destination expires or a policy changes mid-flow.
+      local ws443_out="-o $IFACE $CONN_CHECK -p tcp --dport 443 -m connmark --mark $MARK_WS443"
+      $CMD -w -t mangle -A $IPT_GROUP_POST $ws443_out \
+        -j MARK --or-mark "${MARK_WS443%%/*}" || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST $ws443_out $JNFQ || rc=1
+    fi
+
     # POLICY_EXCLUDE=0 stores non-policy connections in connmark to skip their replies.
     # POLICY_EXCLUDE=1 only returns current policy-marked packets to avoid touching Keenetic PBR state.
     if [ -n "$POLICY_EXC_RULE" ]; then
@@ -405,6 +607,9 @@ _firewall_stop() {
     $CMD -w -t nat -F $IPT_GROUP_NAT 2>/dev/null
     $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null || rc=1
   fi
+  if [ "$CMD" = "iptables" ] && { _ws443_enabled || [ -f "$WS443_PIDFILE" ]; }; then
+    _ws443_apply_rules del
+  fi
   return "$rc"
 }
 
@@ -458,6 +663,10 @@ start_firewall() {
 }
 
 firewall_stop() (
+  # Guard load_running_config with sh -n so a truncated snapshot cannot abort teardown.
+  if [ -r "${RUNFILE:-}" ] && /bin/sh -n "$RUNFILE" 2>/dev/null; then
+    load_running_config
+  fi
   _firewall_stop iptables
   _firewall_stop ip6tables
 )

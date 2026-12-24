@@ -1,0 +1,20 @@
+# Local and private IPv4 ranges excluded from ws443.
+# Optional: add ISP cache (GGC) or local CDN subnets below to keep them on
+# PPE/FastNAT offload (only if they already work over TCP/443 without wssize).
+#
+# Example (finding the nearest YouTube ISP cache):
+# 1. Play a video and open DevTools -> Network -> filter `videoplayback`.
+# 2. Pick a `rr*---sn-*.googlevideo.com` request and copy its Remote Address IP
+#    (or run `nslookup <host>`).
+# 3. Check `whois <IP>` (or `https://ipinfo.io/<IP>`): if the owner is your ISP
+#    or its upstream (not Google AS15169), take its /24 or CIDR/route prefix,
+#    e.g. `198.51.100.0/24`.
+# 4. Append the subnet, run `S51nfqws2 restart`, and verify playback on a new
+#    connection. Exclusions take precedence over cached IPs at the first SYN.
+10.0.0.0/8
+100.64.0.0/10
+127.0.0.0/8
+169.254.0.0/16
+172.16.0.0/12
+192.168.0.0/16
+224.0.0.0/4
