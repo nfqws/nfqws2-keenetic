@@ -111,6 +111,32 @@ for cmd in iptables ip6tables; do
       test "$rc" -eq 0
     fi
   done
+
+  # The startup rollback can remove the pidfile while NDM waits to retry.
+  # A replacement daemon also makes the original event obsolete.
+  for change in stopped replaced; do
+    printf '%s\n' "$$" > "$work/pid"
+    : > "$work/attempts"
+    : > "$work/sleeps"
+    failures=1
+    (
+      set +e
+      sleep() {
+        echo "$1" >> "$work/sleeps"
+        case "$change" in
+          stopped) rm -f "$work/pid" ;;
+          replaced) is_running() { PID_SAVED=$(( $$ + 1 )); } ;;
+        esac
+      }
+      table=mangle type=$cmd
+      . "$work/hook"
+    )
+    test "$(cat "$work/sleeps")" = 1
+    test "$(cat "$work/attempts")" = "$cmd" || {
+      echo "NDM retried $cmd after daemon was $change" >&2
+      exit 1
+    }
+  done
 done
 
 # An IPv6 reload with IPv6 disabled retries cleanup, never installation.

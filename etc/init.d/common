@@ -409,6 +409,10 @@ _firewall_stop() {
 }
 
 _firewall_apply() (
+  # Only NDM passes a PID. A startup rollback can stop the daemon between retries.
+  if [ -n "${2:-}" ]; then
+    is_running && [ "$PID_SAVED" = "$2" ] || return 0
+  fi
   load_running_config
   if [ "$1" = ip6tables ] && [ "${IPV6_ENABLED:-0}" -eq 0 ]; then
     _firewall_stop ip6tables
@@ -421,18 +425,18 @@ _firewall_retry() {
   # NDM can rebuild the tables between two iptables commands during boot.
   local attempt
   for attempt in 1 2 3 4; do
-    _firewall_apply "$1" && return 0
+    _firewall_apply "$@" && return 0
     sleep 1
   done
-  _firewall_apply "$1"
+  _firewall_apply "$@"
 }
 
 firewall_iptables() {
-  _firewall_retry iptables
+  _firewall_retry iptables "${1:-}"
 }
 
 firewall_ip6tables() {
-  _firewall_retry ip6tables
+  _firewall_retry ip6tables "${1:-}"
 }
 
 start_firewall() {

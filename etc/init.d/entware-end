@@ -71,10 +71,10 @@ case "$1" in
     start
     ;;
   firewall_iptables)
-    firewall_iptables
+    firewall_iptables "${2:-}"
     ;;
   firewall_ip6tables)
-    firewall_ip6tables
+    firewall_ip6tables "${2:-}"
     ;;
   firewall_stop)
     firewall_stop
