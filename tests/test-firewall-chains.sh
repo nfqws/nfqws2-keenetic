@@ -90,6 +90,65 @@ RAW_SOCKET_UID=
 _firewall_start iptables || fail 'fallback firewall failed'
 test ! -e "$work/state/iptables:mangle:OUTPUT:$IPT_GROUP_OUT"
 
+# NDM can replace a table after its last write. All installation commands
+# succeed, so only a final check can notice the missing POSTROUTING jump.
+(
+  IPV6_ENABLED=1
+  sleep() { :; }
+  stop() { echo stop >> "$work/stops"; }
+  record_install() {
+    echo "$1" >> "$work/attempts"
+    mock_firewall "$1" -w -t mangle -A POSTROUTING -j "$IPT_GROUP_POST"
+    if [ "$1" = iptables ]; then
+      mock_firewall "$1" -w -t nat -A POSTROUTING -j "$IPT_GROUP_NAT"
+    fi
+  }
+  _firewall_start() {
+    record_install "$1"
+    if [ "$(wc -l < "$work/attempts")" -eq 1 ]; then
+      rm -f "$work/state/$lost:"*
+    fi
+  }
+  for lost in iptables:mangle iptables:nat ip6tables:mangle; do
+    reset_commands
+    : > "$work/attempts"
+    "firewall_${lost%:*}" || fail "failed to restore $lost"
+    test "$(wc -l < "$work/attempts")" -eq 2 || fail "missed reset of $lost"
+  done
+
+  # With IPv6 disabled the absence of the jump is the desired result.
+  reset_commands
+  record_install ip6tables
+  IPV6_ENABLED=0
+  firewall_ip6tables || fail 'IPv6 cleanup required a POSTROUTING jump'
+  test ! -f "$work/state/ip6tables:mangle:POSTROUTING:$IPT_GROUP_POST"
+  IPV6_ENABLED=1
+
+  # IPv4 can disappear while IPv6 is waiting to retry.
+  reset_commands
+  : > "$work/attempts"
+  _firewall_start() {
+    record_install "$1"
+    if [ "$1" = ip6tables ] && [ "$(grep -cx ip6tables "$work/attempts")" -eq 1 ]; then
+      rm -f "$work/state/iptables:mangle:"*
+      return 1
+    fi
+  }
+  start_firewall || fail 'failed to restore IPv4 after IPv6 retry'
+  test -f "$work/state/iptables:mangle:POSTROUTING:$IPT_GROUP_POST" || fail 'IPv4 lost during IPv6 retry'
+  test "$(grep -cx ip6tables "$work/attempts")" -eq 2 || fail 'reapplied healthy IPv6'
+
+  # Permanent loss must exhaust the existing retries and roll back startup.
+  : > "$work/attempts"
+  _firewall_start() {
+    record_install "$1"
+    rm -f "$work/state/iptables:nat:"*
+  }
+  if start_firewall 2>/dev/null; then fail 'permanent NAT loss reported success'; fi
+  test "$(wc -l < "$work/attempts")" -eq 5
+  test "$(cat "$work/stops")" = stop
+)
+
 # Stop removes jumps from current and legacy chains.
 reset_commands
 for chain in iptables:mangle:OUTPUT:$IPT_GROUP_OUT iptables:mangle:PREROUTING:$IPT_GROUP_PRE iptables:mangle:INPUT:$IPT_GROUP_PRE \

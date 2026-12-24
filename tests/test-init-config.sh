@@ -74,6 +74,7 @@ ISP_INTERFACE=wan2 POLICY_NAME=updated
 . "$repo/etc/init.d/common"
 test "$TCP_PORTS" = 8443
 _firewall_start() { printf '%s\n' "$TCP_PORTS|$ISP_INTERFACE|$POLICY_NAME"; }
+_firewall_tables_present() { :; }
 test "$(firewall_iptables)" = "$expected_fields"
 test "$TCP_PORTS" = 8443
 cp "$RUNFILE" "$work/before"

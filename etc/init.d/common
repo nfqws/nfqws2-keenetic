@@ -408,6 +408,12 @@ _firewall_stop() {
   return "$rc"
 }
 
+# NDM replaces whole tables. One jump per table detects a reset after the last write.
+_firewall_tables_present() {
+  "$1" -w -t mangle -C POSTROUTING -j "$IPT_GROUP_POST" 2>/dev/null || return 1
+  [ "$1" != iptables ] || "$1" -w -t nat -C POSTROUTING -j "$IPT_GROUP_NAT" 2>/dev/null
+}
+
 _firewall_apply() (
   # Only NDM passes a PID. A startup rollback can stop the daemon between retries.
   if [ -n "${2:-}" ]; then
@@ -417,7 +423,7 @@ _firewall_apply() (
   if [ "$1" = ip6tables ] && [ "${IPV6_ENABLED:-0}" -eq 0 ]; then
     _firewall_stop ip6tables
   else
-    _firewall_start "$1"
+    _firewall_start "$1" && _firewall_tables_present "$1"
   fi
 )
 
@@ -440,7 +446,9 @@ firewall_ip6tables() {
 }
 
 start_firewall() {
-  if firewall_iptables && firewall_ip6tables; then
+  # IPv4 may have been reset while IPv6 was retrying.
+  if firewall_iptables && firewall_ip6tables &&
+    { _firewall_tables_present iptables || firewall_iptables; }; then
     return 0
   fi
 
