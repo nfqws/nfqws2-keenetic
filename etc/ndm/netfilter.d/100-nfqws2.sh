@@ -16,4 +16,4 @@ ARGV0=$(tr '\0' '\n' 2>/dev/null < "/proc/$PID/cmdline" | head -n 1)
 [ "$ARGV0" = "$NFQWS_BIN" ] || exit 0
 
 # $type is `iptables` or `ip6tables`
-/opt/etc/init.d/S51nfqws2 firewall_"$type"
+/opt/etc/init.d/S51nfqws2 firewall_"$type" "$PID"
