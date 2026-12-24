@@ -56,6 +56,7 @@ _binary:
 
 _lua:
 	cp -r out/zapret2/lua out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/lua
+	gzip -9nc common/lua/quic-upgrade.lua > out/$(BUILD_DIR)/data$(ROOT_DIR)/etc/nfqws2/lua/quic-upgrade.lua.gz
 
 _binary-multi:
 	mkdir -p out/$(BUILD_DIR)/data$(ROOT_DIR)/usr/bin

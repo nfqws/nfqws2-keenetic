@@ -56,6 +56,11 @@ for dir in out/all/data/opt out/openwrt/data; do
         test -x "$dir/tmp/nfqws2_binary/nfqws2-$bin"
     done
     cmp fixture/arm64/lua/zapret-lib.lua.gz "$dir/etc/nfqws2/lua/zapret-lib.lua.gz"
+    gzip -dc "$dir/etc/nfqws2/lua/quic-upgrade.lua.gz" | cmp - "$repo/common/lua/quic-upgrade.lua"
+    if grep -Eq 'quic-upgrade\.lua|quic_upgrade' "$dir/etc/nfqws2/nfqws2.conf"; then
+        echo "QUIC upgrade must remain opt-in" >&2
+        exit 1
+    fi
     for blob in "$repo/etc/nfqws2/blobs/"*.bin; do
         cmp "$blob" "$dir/etc/nfqws2/blobs/${blob##*/}"
     done
