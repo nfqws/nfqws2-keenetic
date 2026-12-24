@@ -4,14 +4,38 @@ start() {
     return 1
   fi
 
+  local RAW_SOCKET_UID= NFQWS_GID identity=--user=nobody
+  if [ -x /bin/ndmc ]; then
+    if ! RAW_SOCKET_UID=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) ||
+       ! NFQWS_GID=$(/opt/bin/busybox id -g nfqws2 2>/dev/null) ||
+       [ "$RAW_SOCKET_UID" = 0 ] || [ "$RAW_SOCKET_UID" = 65534 ]; then
+      RAW_SOCKET_UID=
+      echo 'Warning: no dedicated nfqws2 account; using the default socket mark' >&2
+    else
+      # --user looks in /etc/passwd; Entware creates nfqws2 in /opt/etc/passwd.
+      identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"
+    fi
+  fi
   validate_config || return 1
-  create_running_config
+  create_running_config || return 1
   kernel_modules
 
-  $NFQWS_BIN --daemon --pidfile=$PIDFILE $(_startup_args)
+  if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$identity" $(_startup_args); then
+    echo 'NFQWS2 daemon exited with an error, firewall rules not installed' >&2
+    return 1
+  fi
 
-  firewall_iptables
-  firewall_ip6tables
+  # The parent can exit before the child writes its pidfile.
+  for attempt in 1 2 3 4 5; do
+    is_running && break
+    sleep 1
+  done
+  if ! is_running; then
+    echo 'NFQWS2 daemon did not start, firewall rules not installed' >&2
+    return 1
+  fi
+
+  start_firewall || return 1
   system_config
 
   echo 'Started NFQWS2 service'
@@ -21,12 +45,14 @@ stop() {
   firewall_stop
 
   if ! is_running; then
+    remove_running_config
     echo 'Service NFQWS2 is not running' >&2
     return 1
   fi
 
   echo 'Stopping NFQWS2 service...'
-  kill -15 $(cat "$PIDFILE") && rm -f "$PIDFILE"
+  kill -15 "$PID_SAVED" || return 1
+  rm -f "$PIDFILE" || return 1
   remove_running_config
 }
 
@@ -44,9 +70,6 @@ case "$1" in
     stop
     start
     ;;
-  reload)
-    reload_service
-    ;;
   firewall_iptables)
     firewall_iptables
     ;;
@@ -60,5 +83,6 @@ case "$1" in
     kernel_modules
     ;;
   *)
-    echo "Usage: $0 {start|stop|restart|reload|status}"
+    echo "Usage: $0 {start|stop|restart|status}" >&2
+    exit 1
 esac

@@ -35,18 +35,23 @@ endef
 define Package/nfqws2-keenetic/install
 		$(INSTALL_DIR) $(1)/{etc,tmp,usr,var}
 		$(CP) $(PKG_BUILD_DIR)/out/openwrt/data/{etc,tmp,usr,var} $(1)/
+		chmod 1777 $(1)/tmp
 endef
 
 define Package/nfqws2-keenetic/conffiles
 $(file <$(PKG_BUILD_DIR)/out/openwrt/control/conffiles)
 endef
 
+define nfqws2_install_hook
+$(subst PACKAGE_FORMAT=entware,PACKAGE_FORMAT=$(if $(CONFIG_USE_APK),apk,ipk),$(file <$(PKG_BUILD_DIR)/out/openwrt/control/$(1)))
+endef
+
 define Package/nfqws2-keenetic/preinst
-$(file <$(PKG_BUILD_DIR)/out/openwrt/control/preinst)
+$(call nfqws2_install_hook,preinst)
 endef
 
 define Package/nfqws2-keenetic/postinst
-$(file <$(PKG_BUILD_DIR)/out/openwrt/control/postinst)
+$(call nfqws2_install_hook,postinst)
 endef
 
 define Package/nfqws2-keenetic/postrm

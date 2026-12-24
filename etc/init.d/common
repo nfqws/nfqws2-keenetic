@@ -1,36 +1,53 @@
 # Keenetic policy mark
 POLICY_MARK=
+RAW_SOCKET_UID=
 # Marks for excluded packets
 MARK_EXCLUDE="0x20000000/0x20000000"
 # nfqws2 processed mark
 MARK_PROCESSED="0x40000000/0x40000000"
 # iptables groups
+IPT_GROUP_OUT="nfqws_out"
 IPT_GROUP_POST="nfqws_post"
 IPT_GROUP_PRE="nfqws_pre"
 IPT_GROUP_NAT="nfqws_nat"
 
-source "$CONFFILE"
-if [ -f "$CONFFILE.run" ]; then
-  source "$CONFFILE.run"
-fi
+. "$CONFFILE"
+
+load_running_config() {
+  if [ -f "${RUNFILE:-}" ]; then
+    . "$RUNFILE"
+  fi
+}
 
 is_running() {
-  PID_RUNNING=$(pgrep -nf "$NFQWS_BIN" 2>/dev/null)
-
-  if [ -z "$PID_RUNNING" ]; then
-    return 1
-  fi
-
   if [ ! -f "$PIDFILE" ]; then
     return 1
   fi
 
   PID_SAVED=$(cat "$PIDFILE" 2>/dev/null)
-  if [ "$PID_RUNNING" -ne "$PID_SAVED" ]; then
+
+  # A truncated or garbage pidfile must not reach /proc: "/proc//cmdline" and
+  # "/proc/-1/cmdline" are not the paths we mean to read.
+  case "$PID_SAVED" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  if [ "$PID_SAVED" -le 0 ]; then
     return 1
   fi
 
-  if ! kill -0 $PID_SAVED; then
+  # Check the pid from the pidfile instead of searching the process table by
+  # name: pgrep -nf matches any process whose command line merely contains the
+  # binary path, so an unrelated shell or ssh command mentioning it made
+  # is_running return a false negative. Reading /proc also drops the pgrep
+  # dependency, which is absent on some busybox builds.
+  # Compare argv[0] rather than the whole command line: with a stale pidfile and
+  # a recycled pid, any process merely mentioning the path would pass, and stop
+  # would then SIGTERM it.
+  # Redirections apply left to right, so 2>/dev/null has to come first: with a
+  # stale pid the input file is gone, and the open error would be printed before
+  # stderr got redirected.
+  PID_ARGV0=$(tr '\0' '\n' 2>/dev/null < "/proc/$PID_SAVED/cmdline" | head -n 1)
+  if [ "$PID_ARGV0" != "$NFQWS_BIN" ]; then
     return 1
   fi
 
@@ -46,46 +63,66 @@ status_service() {
   fi
 }
 
-reload_service() {
-  if ! is_running; then
-    echo 'Service NFQWS2 is not running' >&2
-    return 1
-  fi
-
-  echo 'Reloading NFQWS2 service...'
-  kill -1 $(cat "$PIDFILE")
-}
-
 validate_config() {
-  if [[ "$NFQWS_BASE_ARGS" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_BASE_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
-  fi
-  if [[ "$NFQWS_ARGS" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
-  fi
-  if [[ "$NFQWS_ARGS_QUIC" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_ARGS_QUIC is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
-  fi
-  if [[ "$NFQWS_ARGS_UDP" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_ARGS_UDP is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
-  fi
-  if [[ "$NFQWS_EXTRA_ARGS" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_EXTRA_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
-  fi
-  if [[ "$NFQWS_ARGS_IPSET" =~ "--new" ]]; then
-    echo "Using --new in NFQWS_ARGS_IPSET is not allowed. Use NFQWS_ARGS_CUSTOM instead"
-    return 1
+  case "$NFQWS_BASE_ARGS" in
+    *--new*)
+      echo "Using --new in NFQWS_BASE_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+  case "$NFQWS_ARGS" in
+    *--new*)
+      echo "Using --new in NFQWS_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+  case "$NFQWS_ARGS_QUIC" in
+    *--new*)
+      echo "Using --new in NFQWS_ARGS_QUIC is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+  case "$NFQWS_ARGS_UDP" in
+    *--new*)
+      echo "Using --new in NFQWS_ARGS_UDP is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+  case "$NFQWS_EXTRA_ARGS" in
+    *--new*)
+      echo "Using --new in NFQWS_EXTRA_ARGS is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+  case "$NFQWS_ARGS_IPSET" in
+    *--new*)
+      echo "Using --new in NFQWS_ARGS_IPSET is not allowed. Use NFQWS_ARGS_CUSTOM instead"
+      return 1
+      ;;
+  esac
+
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    local opt
+    # getopt_long_only also accepts one dash and unambiguous prefixes.
+    for opt in $NFQWS_BASE_ARGS $NFQWS_ARGS_CUSTOM $NFQWS_ARGS_UDP $NFQWS_ARGS_QUIC \
+               $NFQWS_ARGS_IPSET $NFQWS_ARGS $NFQWS_EXTRA_ARGS; do
+      case "${opt%%=*}" in
+        --uid|--ui|-uid|-ui|--user|--use|--us|-user|-use|-us)
+          echo 'Remove --user/--uid from nfqws2 arguments: Keenetic firewall rules require the dedicated nfqws2 UID' >&2
+          return 1
+          ;;
+      esac
+    done
   fi
 }
 
 ndmc_cli() {
   local SYSTEM_LD_LIBRARY_PATH="/lib:/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   LD_LIBRARY_PATH="$SYSTEM_LD_LIBRARY_PATH" /bin/ndmc -c "$@"
+}
+
+quote_config_string() {
+  printf '%s\n' "$1" | sed -e 's/[\\"$`]/\\&/g' -e '1s/^/"/' -e '$s/$/"/'
 }
 
 create_running_config() {
@@ -101,19 +138,31 @@ create_running_config() {
     POLICY_MARK=""
   fi
 
-  echo "ISP_INTERFACE=\"$ISP_INTERFACE\"" > "$CONFFILE.run"
-  echo "IPV6_ENABLED=$IPV6_ENABLED" >> "$CONFFILE.run"
-  echo "TCP_PORTS=$TCP_PORTS" >> "$CONFFILE.run"
-  echo "UDP_PORTS=$UDP_PORTS" >> "$CONFFILE.run"
-  echo "POLICY_NAME=\"$POLICY_NAME\"" >> "$CONFFILE.run"
-  echo "POLICY_EXCLUDE=$POLICY_EXCLUDE" >> "$CONFFILE.run"
-  echo "POLICY_MARK=\"$POLICY_MARK\"" >> "$CONFFILE.run"
-  echo "NFQUEUE_NUM=$NFQUEUE_NUM" >> "$CONFFILE.run"
+  local tmp quoted_interface quoted_policy
+  quoted_interface=$(quote_config_string "$ISP_INTERFACE") || return 1
+  quoted_policy=$(quote_config_string "$POLICY_NAME") || return 1
+  tmp=$(mktemp "$RUNFILE.XXXXXX") || return 1
+  cat > "$tmp" <<EOF &&
+ISP_INTERFACE=$quoted_interface
+IPV6_ENABLED=$IPV6_ENABLED
+TCP_PORTS=$TCP_PORTS
+UDP_PORTS=$UDP_PORTS
+POLICY_NAME=$quoted_policy
+POLICY_EXCLUDE=$POLICY_EXCLUDE
+POLICY_MARK="$POLICY_MARK"
+NFQUEUE_NUM=$NFQUEUE_NUM
+RAW_SOCKET_UID=$RAW_SOCKET_UID
+EOF
+    chmod +r "$tmp" &&
+    mv -f "$tmp" "$RUNFILE" || {
+      rm -f "$tmp"
+      return 1
+    }
 }
 
 remove_running_config() {
-  rm -f "$CONFFILE.run"
-  source "$CONFFILE"
+  rm -f "$RUNFILE"
+  . "$CONFFILE"
 }
 
 kernel_modules() {
@@ -127,68 +176,30 @@ kernel_modules() {
   done
   [ -n "$MODULE_DIRS" ] || MODULE_DIRS="/lib/modules/$KERNEL"
 
-  # Try to load all modules (OpenWRT or Padavan)
-  modprobe -a -q nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark &> /dev/null
+  local modules="nf_conntrack nfnetlink_queue xt_multiport xt_connbytes xt_NFQUEUE xt_CONNMARK xt_connmark xt_owner"
+  local module module_path
 
-  if [ -z "$(lsmod 2>/dev/null | grep "nfnetlink_queue ")" ]; then
-    nfnetlink_mod_path=$(find $MODULE_DIRS -name "nfnetlink_queue.ko*")
+  modprobe -a -q $modules >/dev/null 2>&1
 
-    if [ -n "$nfnetlink_mod_path" ]; then
-      insmod "$nfnetlink_mod_path" &> /dev/null
-      echo "nfnetlink_queue.ko loaded"
+  for module in $modules; do
+    # Kernels use either xt_CONNMARK or xt_connmark.
+    lsmod 2>/dev/null | grep -iq "^$module[[:space:]]" && continue
+
+    module_path=$(find $MODULE_DIRS -name "$module.ko*" | head -n 1)
+    if [ -n "$module_path" ] && insmod "$module_path"; then
+      echo "${module_path##*/} loaded"
     fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_multiport ")" ]; then
-    multiport_mod_path=$(find $MODULE_DIRS -name "xt_multiport.ko*")
-
-    if [ -n "$multiport_mod_path" ]; then
-      insmod "$multiport_mod_path" &> /dev/null
-      echo "xt_multiport.ko loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_connbytes ")" ]; then
-    connbytes_mod_path=$(find $MODULE_DIRS -name "xt_connbytes.ko*")
-
-    if [ -n "$connbytes_mod_path" ]; then
-      insmod "$connbytes_mod_path" &> /dev/null
-      echo "xt_connbytes.ko loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_NFQUEUE ")" ]; then
-    nfqueue_mod_path=$(find $MODULE_DIRS -name "xt_NFQUEUE.ko*")
-
-    if [ -n "$nfqueue_mod_path" ]; then
-      insmod "$nfqueue_mod_path" &> /dev/null
-      echo "xt_NFQUEUE.ko loaded"
-    else
-      echo "Cannot find xt_NFQUEUE.ko module"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "xt_CONNMARK ")" ] && [ -z "$(lsmod 2>/dev/null | grep "xt_connmark ")" ]; then
-    connmark_mod_path=$(find $MODULE_DIRS -name "xt_CONNMARK.ko*" -o -name "xt_connmark.ko*" | head -n 1)
-
-    if [ -n "$connmark_mod_path" ]; then
-      insmod "$connmark_mod_path" &> /dev/null
-      echo "xt_connmark.ko module loaded"
-    fi
-  fi
-
-  if [ -z "$(lsmod 2>/dev/null | grep "nf_conntrack ")" ]; then
-    conntrack_mod_path=$(find $MODULE_DIRS -name "nf_conntrack.ko*" | head -n 1)
-
-    if [ -n "$conntrack_mod_path" ]; then
-      insmod "$conntrack_mod_path" &> /dev/null
-      echo "nf_conntrack.ko loaded"
-    fi
-  fi
+  done
 }
 
 _startup_args() {
-  local args="--user=$USER --qnum=$NFQUEUE_NUM $NFQWS_BASE_ARGS"
+  local fastpath_workaround=
+  case "$NFQWS_BASE_ARGS" in
+    *--fastpath-workaround=*) ;;
+    *) fastpath_workaround="--fastpath-workaround=auto" ;;
+  esac
+
+  local args="--qnum=$NFQUEUE_NUM $fastpath_workaround $NFQWS_BASE_ARGS"
 
   # Fix bind multiple interfaces
   local iface_count=$(echo $ISP_INTERFACE | wc -w)
@@ -200,7 +211,7 @@ _startup_args() {
   fi
 
   # Logging
-  if [ "$LOG_LEVEL" -eq "1" ]; then
+  if [ -n "$LOG_LEVEL" ] && [ "$LOG_LEVEL" -eq "1" ]; then
     if [ -n "$LOG_DEBUG_PATH" ]; then
       args="--debug=$LOG_DEBUG_PATH $args"
     else
@@ -218,6 +229,14 @@ _startup_args() {
     args="$args $NFQWS_ARGS_UDP --new"
   fi
 
+  # Keep hostname exclusions ahead of IP profiles without requiring a hostname
+  # in the IP profiles themselves (e.g. MTProto has none).
+  if [ -n "$NFQWS_ARGS_IPSET" ]; then
+    # Empty include lists match everything; the impossible hostname prevents
+    # this even if exclude.list becomes empty after a reload.
+    args="$args --hostlist-domains=@&() --hostlist=${CONFFILE%/*}/lists/exclude.list --new"
+  fi
+
   # QUIC
   if [ -n "$NFQWS_ARGS_QUIC" ]; then
     if [ -n "$NFQWS_ARGS_IPSET" ]; then
@@ -230,16 +249,16 @@ _startup_args() {
   if [ -n "$NFQWS_ARGS_IPSET" ]; then
     args="$args $NFQWS_ARGS $NFQWS_ARGS_IPSET --ipset-ip=0.0.0.0 --new"
   fi
-  args="$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
-
-  echo "$args"
+  echo "$args $NFQWS_ARGS $NFQWS_EXTRA_ARGS"
 }
 
 _firewall_start() {
   local CMD=$1 # iptables or ip6tables
+  local rc=0
 
-  MAX_PKT_IN=15
-  MAX_PKT_OUT=15
+  local MAX_PKT_IN=15
+  local MAX_PKT_OUT_TCP=64
+  local MAX_PKT_OUT_UDP=15
 
   JNFQ="-j NFQUEUE --queue-num $NFQUEUE_NUM --queue-bypass"
   CONN_CHECK="-m mark ! --mark $MARK_PROCESSED"
@@ -260,73 +279,118 @@ _firewall_start() {
   fi
 
   $CMD -w -t mangle -N $IPT_GROUP_POST 2>/dev/null
-  $CMD -w -t mangle -F $IPT_GROUP_POST
-  $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || $CMD -w -t mangle -A POSTROUTING -j $IPT_GROUP_POST
+  $CMD -w -t mangle -F $IPT_GROUP_POST || rc=1
+  $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || $CMD -w -t mangle -A POSTROUTING -j $IPT_GROUP_POST || rc=1
 
-  if [ "$CMD" == "iptables" ]; then
+  if [ -n "$RAW_SOCKET_UID" ]; then
+    # Restore the processed bit before NFQUEUE and UDP MASQUERADE.
+    $CMD -w -t mangle -A $IPT_GROUP_POST -m owner --uid-owner "$RAW_SOCKET_UID" -j MARK --or-mark "${MARK_PROCESSED%%/*}" || return 1
+
+    # A mark change in mangle/OUTPUT makes the kernel repeat the route lookup.
+    $CMD -w -t mangle -N $IPT_GROUP_OUT 2>/dev/null || :
+    $CMD -w -t mangle -F $IPT_GROUP_OUT || return 1
+    $CMD -w -t mangle -A $IPT_GROUP_OUT -m owner --uid-owner "$RAW_SOCKET_UID" -m mark --mark "$MARK_PROCESSED" -j MARK --set-xmark "0x0/${MARK_PROCESSED#*/}" || return 1
+    $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null || $CMD -w -t mangle -I OUTPUT -j $IPT_GROUP_OUT || return 1
+  elif $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; then
+    _remove_output_chain "$CMD" || return 1
+  fi
+
+  if [ "$CMD" = "iptables" ]; then
     $CMD -w -t nat -N $IPT_GROUP_NAT 2>/dev/null
-    $CMD -w -t nat -F $IPT_GROUP_NAT
-    $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || $CMD -w -t nat -A POSTROUTING -j $IPT_GROUP_NAT
+    $CMD -w -t nat -F $IPT_GROUP_NAT || rc=1
+    $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || $CMD -w -t nat -A POSTROUTING -j $IPT_GROUP_NAT || rc=1
   fi
 
   $CMD -w -t mangle -N $IPT_GROUP_PRE 2>/dev/null
-  $CMD -w -t mangle -F $IPT_GROUP_PRE
-  $CMD -w -t mangle -C PREROUTING -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A PREROUTING -j $IPT_GROUP_PRE
+  $CMD -w -t mangle -F $IPT_GROUP_PRE || rc=1
+
+  # Replies must be intercepted after reverse NAT. In PREROUTING a reply to a
+  # LAN client still carries the WAN address, while nfqws2 saw the outgoing
+  # packet before SNAT with the LAN address, so it cannot match the connection.
+  # INPUT is inserted first because Keenetic accepts RELATED,ESTABLISHED early
+  # in that chain; FORWARD is appended so vendor rules keep running first.
+  $CMD -w -t mangle -C INPUT -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -I INPUT -j $IPT_GROUP_PRE || rc=1
+  $CMD -w -t mangle -C FORWARD -j $IPT_GROUP_PRE 2>/dev/null || $CMD -w -t mangle -A FORWARD -j $IPT_GROUP_PRE || rc=1
 
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
     # POLICY_EXCLUDE=0 stores non-policy connections in connmark to skip their replies.
     # POLICY_EXCLUDE=1 only returns current policy-marked packets to avoid touching Keenetic PBR state.
     if [ -n "$POLICY_EXC_RULE" ]; then
-      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $POLICY_EXC_RULE
-      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE -m connmark --mark $MARK_EXCLUDE -j RETURN
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $POLICY_EXC_RULE || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE -m connmark --mark $MARK_EXCLUDE -j RETURN || rc=1
     fi
     if [ -n "$POLICY_RET_RULE" ]; then
-      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $POLICY_RET_RULE
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $POLICY_RET_RULE || rc=1
     fi
 
     # NFQUEUE rules (process only packets NOT marked as processed)
-    $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p udp -m multiport --dports $UDP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS --tcp-flags fin fin $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS --tcp-flags rst rst $JNFQ
+    if [ -n "$UDP_PORTS" ]; then
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p udp -m multiport --dports $UDP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT_UDP $JNFQ || rc=1
+    fi
+    if [ -n "$TCP_PORTS" ]; then
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT_TCP $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS --tcp-flags fin fin $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp -m multiport --dports $TCP_PORTS --tcp-flags rst rst $JNFQ || rc=1
+    fi
 
     # NAT MASQUERADE
-    if [ "$CMD" == "iptables" ]; then
-      $CMD -w -t nat -A $IPT_GROUP_NAT -o $IFACE -m mark --mark $MARK_PROCESSED -p udp -j MASQUERADE
+    if [ "$CMD" = "iptables" ] && [ -n "$UDP_PORTS" ]; then
+      $CMD -w -t nat -A $IPT_GROUP_NAT -o $IFACE -m mark --mark $MARK_PROCESSED -p udp -j MASQUERADE || rc=1
     fi
 
-    # --- PREROUTING (incoming / replies) ---
+    # --- INPUT/FORWARD (incoming / replies) ---
     if [ -n "$POLICY_RET_RULE" ] && [ -z "$POLICY_EXC_RULE" ]; then
-      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $POLICY_RET_RULE
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $POLICY_RET_RULE || rc=1
     fi
     if [ -n "$POLICY_EXC_RULE" ]; then
-      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE -m connmark --mark $MARK_EXCLUDE -j RETURN
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE -m connmark --mark $MARK_EXCLUDE -j RETURN || rc=1
     fi
 
     # Already processed packets should not be re-queued.
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE -m mark --mark $MARK_PROCESSED -j RETURN
+    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE -m mark --mark $MARK_PROCESSED -j RETURN || rc=1
 
     # NFQUEUE rules (process only packets NOT marked as processed)
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p udp -m multiport --sports $UDP_PORTS $CB_REPLY --connbytes 1:$MAX_PKT_IN $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS $CB_REPLY --connbytes 1:$MAX_PKT_IN $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags syn,ack syn,ack $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags fin fin $JNFQ
-    $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags rst rst $JNFQ
+    if [ -n "$UDP_PORTS" ]; then
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p udp -m multiport --sports $UDP_PORTS $CB_REPLY --connbytes 1:$MAX_PKT_IN $JNFQ || rc=1
+    fi
+    if [ -n "$TCP_PORTS" ]; then
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS $CB_REPLY --connbytes 1:$MAX_PKT_IN $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags syn,ack syn,ack $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags fin fin $JNFQ || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_PRE -i $IFACE $CONN_CHECK -p tcp -m multiport --sports $TCP_PORTS --tcp-flags rst rst $JNFQ || rc=1
+    fi
   done
+  return "$rc"
+}
+
+_remove_output_chain() {
+  local CMD=$1
+  while $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; do
+    $CMD -w -t mangle -D OUTPUT -j $IPT_GROUP_OUT || return 1
+  done
+  $CMD -w -t mangle -F $IPT_GROUP_OUT && $CMD -w -t mangle -X $IPT_GROUP_OUT
 }
 
 _firewall_stop() {
   local CMD=$1 # iptables or ip6tables
+  local CHAIN rc=0
+
+  if $CMD -w -t mangle -S $IPT_GROUP_OUT >/dev/null 2>&1; then
+    _remove_output_chain "$CMD" || rc=1
+  fi
 
   # Remove all possible jumps (in case of duplicates) and ignore errors if absent.
   while $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null; do
     $CMD -w -t mangle -D POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || break
   done
-  while $CMD -w -t mangle -C PREROUTING -j $IPT_GROUP_PRE 2>/dev/null; do
-    $CMD -w -t mangle -D PREROUTING -j $IPT_GROUP_PRE 2>/dev/null || break
+  # PREROUTING is kept for a clean upgrade from versions that hooked it there.
+  for CHAIN in PREROUTING INPUT FORWARD; do
+    while $CMD -w -t mangle -C $CHAIN -j $IPT_GROUP_PRE 2>/dev/null; do
+      $CMD -w -t mangle -D $CHAIN -j $IPT_GROUP_PRE 2>/dev/null || break
+    done
   done
-  if [ "$CMD" == "iptables" ]; then
+  if [ "$CMD" = "iptables" ]; then
     while $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null; do
       $CMD -w -t nat -D POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || break
     done
@@ -337,33 +401,45 @@ _firewall_stop() {
   $CMD -w -t mangle -X $IPT_GROUP_POST 2>/dev/null
   $CMD -w -t mangle -F $IPT_GROUP_PRE 2>/dev/null
   $CMD -w -t mangle -X $IPT_GROUP_PRE 2>/dev/null
-  if [ "$CMD" == "iptables" ]; then
+  if [ "$CMD" = "iptables" ]; then
     $CMD -w -t nat -F $IPT_GROUP_NAT 2>/dev/null
-    $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null
+    $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null || rc=1
   fi
+  return "$rc"
 }
 
-firewall_iptables() {
+firewall_iptables() (
+  load_running_config
   _firewall_start iptables
-}
+)
 
-firewall_ip6tables() {
+firewall_ip6tables() (
+  load_running_config
   if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
+    _firewall_stop ip6tables
     return
   fi
 
   _firewall_start ip6tables
-}
+)
 
-firewall_stop() {
-  _firewall_stop iptables
-
-  if [ -n "$IPV6_ENABLED" ] && [ "$IPV6_ENABLED" -ne "0" ]; then
-    _firewall_stop ip6tables
+start_firewall() {
+  if firewall_iptables && firewall_ip6tables; then
+    return 0
   fi
+
+  echo 'Failed to install NFQWS2 firewall rules, stopping the service' >&2
+  stop
+  return 1
 }
+
+firewall_stop() (
+  _firewall_stop iptables
+  _firewall_stop ip6tables
+)
 
 system_config() {
-  sysctl -w net.netfilter.nf_conntrack_checksum=0 &> /dev/null
-  sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=1 &> /dev/null
+  sysctl -w net.netfilter.nf_conntrack_acct=1 >/dev/null 2>&1
+  sysctl -w net.netfilter.nf_conntrack_checksum=0 >/dev/null 2>&1
+  sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=1 >/dev/null 2>&1
 }
