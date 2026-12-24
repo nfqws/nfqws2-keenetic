@@ -102,14 +102,16 @@ for cmd in iptables ip6tables; do
     : > "$work/sleeps"
     : > "$work/calls"
     rc=0
-    (set +e; table=mangle; type=$cmd; . "$work/hook") || rc=$?
+    (set +e; table=mangle; type=$cmd; . "$work/hook") 2>"$work/error" || rc=$?
     check_attempts
     test "$(cat "$work/calls")" = "firewall_$cmd"
     test "$(wc -l < "$work/attempts")" -eq "$((pauses + 1))"
     if [ "$failures" -eq 5 ]; then
       test "$rc" -eq 7
+      grep -Fq "($cmd)" "$work/error"
     else
       test "$rc" -eq 0
+      test ! -s "$work/error"
     fi
   done
 

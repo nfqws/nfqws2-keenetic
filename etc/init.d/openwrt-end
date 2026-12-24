@@ -32,7 +32,14 @@ start_service() {
 }
 
 stop_service() {
+  NFQWS_STOP_RC=0
   echo 'Stopping NFQWS2 service...'
-  firewall_stop
-  remove_running_config
+  firewall_stop || NFQWS_STOP_RC=1
+  remove_running_config || NFQWS_STOP_RC=1
+  return "$NFQWS_STOP_RC"
+}
+
+# rc.common calls procd_kill after stop_service and discards its return code.
+service_stopped() {
+  return "${NFQWS_STOP_RC:-0}"
 }

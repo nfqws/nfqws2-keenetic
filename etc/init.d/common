@@ -292,7 +292,7 @@ _firewall_start() {
     $CMD -w -t mangle -A $IPT_GROUP_OUT -m owner --uid-owner "$RAW_SOCKET_UID" -m mark --mark "$MARK_PROCESSED" -j MARK --set-xmark "0x0/${MARK_PROCESSED#*/}" || return 1
     $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null || $CMD -w -t mangle -I OUTPUT -j $IPT_GROUP_OUT || return 1
   elif $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; then
-    _remove_output_chain "$CMD" || return 1
+    _remove_firewall_chain "$CMD" mangle "$IPT_GROUP_OUT" OUTPUT || return 1
   fi
 
   if [ "$CMD" = "iptables" ]; then
@@ -364,48 +364,47 @@ _firewall_start() {
   return "$rc"
 }
 
-_remove_output_chain() {
-  local CMD=$1
-  while $CMD -w -t mangle -C OUTPUT -j $IPT_GROUP_OUT 2>/dev/null; do
-    $CMD -w -t mangle -D OUTPUT -j $IPT_GROUP_OUT || return 1
+_remove_firewall_chain() {
+  local cmd=$1 table=$2 target=$3 chain
+  shift 3
+  for chain in "$@"; do
+    while "$cmd" -w -t "$table" -C "$chain" -j "$target" 2>/dev/null; do
+      "$cmd" -w -t "$table" -D "$chain" -j "$target" 2>/dev/null || break
+    done
   done
-  $CMD -w -t mangle -F $IPT_GROUP_OUT && $CMD -w -t mangle -X $IPT_GROUP_OUT
+  # Even a referenced chain must stop marking or queueing packets.
+  "$cmd" -w -t "$table" -F "$target" 2>/dev/null || :
+  "$cmd" -w -t "$table" -X "$target" 2>/dev/null
 }
 
 _firewall_stop() {
-  local CMD=$1 # iptables or ip6tables
-  local CHAIN rc=0
+  local cmd=$1 rules rc=0
 
-  if $CMD -w -t mangle -S $IPT_GROUP_OUT >/dev/null 2>&1; then
-    _remove_output_chain "$CMD" || rc=1
+  # PREROUTING was used by older releases. Keep removing duplicate jumps too.
+  _remove_firewall_chain "$cmd" mangle "$IPT_GROUP_OUT" OUTPUT || :
+  _remove_firewall_chain "$cmd" mangle "$IPT_GROUP_POST" POSTROUTING || :
+  _remove_firewall_chain "$cmd" mangle "$IPT_GROUP_PRE" PREROUTING INPUT FORWARD || :
+  if [ "$cmd" = iptables ]; then
+    _remove_firewall_chain "$cmd" nat "$IPT_GROUP_NAT" POSTROUTING || :
   fi
 
-  # Remove all possible jumps (in case of duplicates) and ignore errors if absent.
-  while $CMD -w -t mangle -C POSTROUTING -j $IPT_GROUP_POST 2>/dev/null; do
-    $CMD -w -t mangle -D POSTROUTING -j $IPT_GROUP_POST 2>/dev/null || break
-  done
-  # PREROUTING is kept for a clean upgrade from versions that hooked it there.
-  for CHAIN in PREROUTING INPUT FORWARD; do
-    while $CMD -w -t mangle -C $CHAIN -j $IPT_GROUP_PRE 2>/dev/null; do
-      $CMD -w -t mangle -D $CHAIN -j $IPT_GROUP_PRE 2>/dev/null || break
-    done
-  done
-  if [ "$CMD" = "iptables" ]; then
-    while $CMD -w -t nat -C POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null; do
-      $CMD -w -t nat -D POSTROUTING -j $IPT_GROUP_NAT 2>/dev/null || break
-    done
+  # NDM may already have removed the chains. Check what actually remains.
+  rules=$("$cmd" -w -t mangle -S 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # IPv4-only installations may lack ip6tables or kernel support.
+    if [ "$cmd" = ip6tables ] && [ "${IPV6_ENABLED:-0}" -eq 0 ]; then
+      case "$rc" in 3|127) return 0 ;; esac
+    fi
+    return "$rc"
   fi
-
-  # Flush and delete chains if they exist.
-  $CMD -w -t mangle -F $IPT_GROUP_POST 2>/dev/null
-  $CMD -w -t mangle -X $IPT_GROUP_POST 2>/dev/null
-  $CMD -w -t mangle -F $IPT_GROUP_PRE 2>/dev/null
-  $CMD -w -t mangle -X $IPT_GROUP_PRE 2>/dev/null
-  if [ "$CMD" = "iptables" ]; then
-    $CMD -w -t nat -F $IPT_GROUP_NAT 2>/dev/null
-    $CMD -w -t nat -X $IPT_GROUP_NAT 2>/dev/null || rc=1
+  if printf '%s\n' "$rules" | grep -Exq -- "-N ($IPT_GROUP_OUT|$IPT_GROUP_POST|$IPT_GROUP_PRE)"; then
+    return 1
   fi
-  return "$rc"
+  if [ "$cmd" = iptables ]; then
+    rules=$("$cmd" -w -t nat -S 2>/dev/null) || return 1
+    if printf '%s\n' "$rules" | grep -Fxq -- "-N $IPT_GROUP_NAT"; then return 1; fi
+  fi
+  return 0
 }
 
 # NDM replaces whole tables. One jump per table detects a reset after the last write.
@@ -429,12 +428,16 @@ _firewall_apply() (
 
 _firewall_retry() {
   # NDM can rebuild the tables between two iptables commands during boot.
-  local attempt
+  local attempt rc
   for attempt in 1 2 3 4; do
     _firewall_apply "$@" && return 0
     sleep 1
   done
-  _firewall_apply "$@"
+  _firewall_apply "$@" && return 0
+  rc=$?
+  # Startup reports its own error. NDM has only the hook's stderr.
+  [ -z "${2:-}" ] || echo "Failed to update NFQWS2 firewall rules ($1)" >&2
+  return "$rc"
 }
 
 firewall_iptables() {
@@ -458,8 +461,14 @@ start_firewall() {
 }
 
 firewall_stop() (
-  _firewall_stop iptables
-  _firewall_stop ip6tables
+  local cmd rc=0
+  for cmd in iptables ip6tables; do
+    _firewall_stop "$cmd" && continue
+    _firewall_stop "$cmd" && continue
+    echo "Failed to clean up NFQWS2 firewall rules ($cmd)" >&2
+    rc=1
+  done
+  return "$rc"
 )
 
 system_config() {

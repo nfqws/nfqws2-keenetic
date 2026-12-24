@@ -42,7 +42,8 @@ start() {
 }
 
 stop() {
-  firewall_stop
+  local rc=0
+  firewall_stop || rc=1
 
   if ! is_running; then
     remove_running_config
@@ -53,7 +54,8 @@ stop() {
   echo 'Stopping NFQWS2 service...'
   kill -15 "$PID_SAVED" || return 1
   rm -f "$PIDFILE" || return 1
-  remove_running_config
+  remove_running_config || return 1
+  return "$rc"
 }
 
 case "$1" in
