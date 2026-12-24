@@ -88,13 +88,29 @@ for expected in \
   "--name=ws443_feed $tls_match" \
   "--ipset-exclude=$WS443_EXCLUDE" \
   "--lua-desync=ws443_feed $WS443_DESYNC --new" \
-  "--name=ws443_excl $tls_match --ipset=$WS443_EXCLUDE"
+  "--name=ws443_excl $tls_match"
 do
   case " $args_on " in
     *"$expected"*) ;;
     *) fail "missing expected startup fragment: $expected" ;;
   esac
 done
+
+for name in ws443_feed ws443_excl; do
+  profile=${args_on#*--name="$name" }
+  profile=${profile%% --new*}
+  for filter in "--hostlist-exclude=$work/etc/nfqws2/lists/exclude.list" \
+                "--ipset-exclude=$work/etc/nfqws2/lists/ipset_exclude.list"; do
+    case " $profile " in
+      *" $filter "*) ;;
+      *) fail "$name ignores $filter" ;;
+    esac
+  done
+done
+case " $profile " in
+  *" --ipset=$WS443_EXCLUDE "*"--ipset-ip=0.0.0.0 "*) ;;
+  *) fail 'ws443_excl must not match every IP with an empty list' ;;
+esac
 
 # Stateful iptables and ipset mocks for firewall and lifecycle checks.
 iptables() {
@@ -129,20 +145,36 @@ ipset() {
   printf '%s\n' "$*" >> "$work/ipset_log"
   if [ "${1:-}" = "-exist" ] && [ "${2:-}" = "restore" ]; then
     cat > "$work/ipset_restore"
+    return "${restore_status:-0}"
   fi
   return 0
 }
 
 WS443_TIMEOUT=86400
+global_list="$work/etc/nfqws2/lists/ipset_exclude.list"
+printf '%s\n' '::1' '  192.0.2.0/24 # global' > "$global_list"
 : > "$work/ipset_log"
 _ws443_ensure_ipsets || fail '_ws443_ensure_ipsets failed'
 assert_line "$work/ipset_restore" 'create ws443 hash:ip timeout 86400'
 assert_line "$work/ipset_restore" 'create ws443_exclude hash:net'
-assert_line "$work/ipset_restore" 'add ws443_exclude 10.0.0.0/8'
-assert_line "$work/ipset_restore" 'add ws443_exclude 5.187.84.0/24'
-if grep -Fq '#' "$work/ipset_restore"; then
-  fail 'comment lines leaked into ipset restore'
+tmp_set="ws443_excl_$$"
+assert_line "$work/ipset_restore" "add $tmp_set 10.0.0.0/8"
+assert_line "$work/ipset_restore" "add $tmp_set 5.187.84.0/24"
+assert_line "$work/ipset_restore" "add $tmp_set 192.0.2.0/24"
+if grep -Eq '#|::1' "$work/ipset_restore"; then
+  fail 'comments or IPv6 leaked into ipset restore'
 fi
+: > "$work/ipset_log"
+if restore_status=1 _ws443_ensure_ipsets; then fail 'ignored restore failure'; fi
+if grep -q '^swap ' "$work/ipset_log"; then fail 'published a partial set'; fi
+assert_line "$work/ipset_log" "destroy $tmp_set"
+: > "$WS443_EXCLUDE"
+: > "$global_list"
+: > "$work/ipset_log"
+_ws443_ensure_ipsets
+assert_line "$work/ipset_log" "swap $tmp_set ws443_exclude"
+assert_line "$work/ipset_log" "destroy $tmp_set"
+if grep -q '^add ' "$work/ipset_restore"; then fail 'kept stale exclusions'; fi
 
 ndmc_cli() { :; }
 create_running_config

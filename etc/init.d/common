@@ -302,20 +302,20 @@ _ws443_destroy_ipsets() {
 _ws443_ensure_ipsets() {
   command -v ipset >/dev/null 2>&1 || return 1
   local timeout="${WS443_TIMEOUT:-$WS443_DEFAULT_TIMEOUT}"
-  local batch line
-  batch="create ws443 hash:ip timeout $timeout
+  local tmp="ws443_excl_$$" batch rc=0
+  # The dynamic set survives restarts. Replace static exclusions even when empty.
+  batch=$(awk -v tmp="$tmp" '
+    { sub(/\r$/, "") }
+    $1 ~ /^[0-9.]+(\/[0-9]+)?$/ { print "add", tmp, $1 }
+  ' "$WS443_EXCLUDE" "$_WS443_CONF_DIR/lists/ipset_exclude.list") || return 1
+  ipset create "$tmp" hash:net || return 1
+  ipset -exist restore <<EOF && ipset swap "$tmp" ws443_exclude || rc=1
+create ws443 hash:ip timeout $timeout
 create ws443_exclude hash:net
-"
-  if [ -r "$WS443_EXCLUDE" ]; then
-    while IFS= read -r line; do
-      case "$line" in
-        ''|'#'*) continue ;;
-        *) batch="${batch}add ws443_exclude ${line}
-" ;;
-      esac
-    done < "$WS443_EXCLUDE"
-  fi
-  printf '%s' "$batch" | ipset -exist restore
+$batch
+EOF
+  ipset destroy "$tmp" || return 1
+  return "$rc"
 }
 
 _ws443_rule() {
@@ -405,13 +405,13 @@ _startup_args() {
     args="$args --payload=tls_client_hello $ws443_desync --new"
     # Impossible hostname prevents matching all traffic if ws443.list is empty.
     local ws443_tls_match="--filter-l3=ipv4 --filter-tcp=443 --filter-l7=tls --hostlist-domains=@&() --hostlist=$WS443_LIST"
-    args="$args --name=ws443_feed $ws443_tls_match"
-    args="$args --hostlist-exclude=${_WS443_CONF_DIR}/lists/exclude.list"
-    args="$args --ipset-exclude=${_WS443_CONF_DIR}/lists/ipset_exclude.list --ipset-exclude=$WS443_EXCLUDE"
+    ws443_tls_match="$ws443_tls_match --hostlist-exclude=${_WS443_CONF_DIR}/lists/exclude.list"
+    ws443_tls_match="$ws443_tls_match --ipset-exclude=${_WS443_CONF_DIR}/lists/ipset_exclude.list"
+    args="$args --name=ws443_feed $ws443_tls_match --ipset-exclude=$WS443_EXCLUDE"
     args="$args --payload=tls_client_hello --lua-desync=ws443_feed $ws443_desync --new"
     # Excluded subnets (e.g. ISP GGC caches) skip ws443_feed drop/RST while still
     # getting the ws443 desync strategy.
-    args="$args --name=ws443_excl $ws443_tls_match --ipset=$WS443_EXCLUDE"
+    args="$args --name=ws443_excl $ws443_tls_match --ipset=$WS443_EXCLUDE --ipset-ip=0.0.0.0"
     args="$args --payload=tls_client_hello $ws443_desync --new"
   fi
 
