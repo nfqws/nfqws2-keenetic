@@ -14,6 +14,7 @@ IPV6_ENABLED=1
 ndmc_cli() { printf '%s\n' "description = $POLICY_NAME:" 'mark: ffffaaa'; }
 iptables() { echo "$*" >> "$work/rules"; [ "$4" != -C ]; }
 ip6tables() { iptables "$@"; }
+_firewall_tables_present() { :; }
 
 for POLICY_EXCLUDE in 0 1; do
   create_running_config >/dev/null

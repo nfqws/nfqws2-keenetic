@@ -64,6 +64,7 @@ record_attempt() {
   [ "$(grep -cx "$cmd" "$work/attempts")" -gt "$failures" ] || return 7
 }
 _firewall_start() { record_attempt "$1"; }
+_firewall_tables_present() { :; }
 sleep() { echo "$*" >> "$work/sleeps"; }
 stop() { echo stop >> "$work/stops"; }
 

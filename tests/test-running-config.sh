@@ -20,6 +20,7 @@ system_config() { :; }
 ndmc_cli() { :; }
 iptables() { echo "iptables $*" >> "$work/rules"; [ "$4" != -C ]; }
 ip6tables() { echo "ip6tables $*" >> "$work/rules"; [ "$4" != -C ]; }
+_firewall_tables_present() { :; }
 procd_open_instance() { :; }
 procd_close_instance() { :; }
 procd_set_param() { echo "$*" >> "$work/procd"; }
