@@ -51,33 +51,80 @@ printf '%s\n' "$$" > "$work/pid"
 # the hook recognises. Read our own argv0 the same way the hook reads the target.
 SELF_ARGV0=$(tr '\0' '\n' < "/proc/$$/cmdline" | head -n 1)
 sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
-    -e 's|/opt/etc/init.d/S51nfqws2|fake_apply|' \
+    -e 's|/opt/etc/init.d/S51nfqws2|fake_init|' \
     -e "s|NFQWS_BIN=\"/opt/usr/bin/nfqws2\"|NFQWS_BIN=\"$SELF_ARGV0\"|" \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook"
-fake_apply() {
-  printf '%s\n' "$*" >> "$work/attempts"
-  n=$(wc -l < "$work/attempts")
-  [ "$n" -gt "$failures" ] && return 0
-  return 7
+fake_init() {
+  echo "$1" >> "$work/calls"
+  . "$repo/etc/init.d/entware-end"
 }
+record_attempt() {
+  echo "$1" >> "$work/attempts"
+  [ "$1" = "$cmd" ] || return 0
+  [ "$(grep -cx "$cmd" "$work/attempts")" -gt "$failures" ] || return 7
+}
+_firewall_start() { record_attempt "$1"; }
 sleep() { echo "$*" >> "$work/sleeps"; }
-for failures in 0 2 5; do
-  : > "$work/attempts"
-  : > "$work/sleeps"
-  rc=0
-  # Production entrypoint does not use errexit.
-  (set +e; table=mangle; type=iptables; . "$work/hook") || rc=$?
-  if [ "$failures" -eq 5 ]; then
-    test "$rc" -eq 7
-    attempts=5 pauses=4
-  else
-    test "$rc" -eq 0
-    attempts=$((failures + 1)) pauses=$failures
-  fi
-  test "$(wc -l < "$work/attempts")" -eq "$attempts"
+stop() { echo stop >> "$work/stops"; }
+
+check_attempts() {
+  test "$(grep -cx "$cmd" "$work/attempts")" -eq "$((pauses + 1))"
   test "$(wc -l < "$work/sleeps")" -eq "$pauses"
+  test "$(grep -cx 1 "$work/sleeps")" -eq "$pauses"
+}
+
+IPV6_ENABLED=1
+for cmd in iptables ip6tables; do
+  for failures in 0 2 4 5; do
+    pauses=$failures
+    [ "$pauses" -eq 5 ] && pauses=4
+
+    # Only startup rolls back after the last failure.
+    : > "$work/attempts"
+    : > "$work/sleeps"
+    : > "$work/stops"
+    rc=0
+    start_firewall 2>"$work/error" || rc=$?
+    check_attempts
+    if [ "$failures" -eq 5 ]; then
+      test "$rc" -eq 1
+      test "$(cat "$work/stops")" = stop
+    else
+      test "$rc" -eq 0
+      test ! -s "$work/stops"
+      # The other family must be applied exactly once.
+      test "$(grep -vcx "$cmd" "$work/attempts")" -eq 1
+    fi
+
+    # A single init invocation handles all retries and returns the last error.
+    : > "$work/attempts"
+    : > "$work/sleeps"
+    : > "$work/calls"
+    rc=0
+    (set +e; table=mangle; type=$cmd; . "$work/hook") || rc=$?
+    check_attempts
+    test "$(cat "$work/calls")" = "firewall_$cmd"
+    test "$(wc -l < "$work/attempts")" -eq "$((pauses + 1))"
+    if [ "$failures" -eq 5 ]; then
+      test "$rc" -eq 7
+    else
+      test "$rc" -eq 0
+    fi
+  done
 done
+
+# An IPv6 reload with IPv6 disabled retries cleanup, never installation.
+IPV6_ENABLED=0
+cmd=ip6tables failures=1 pauses=1
 : > "$work/attempts"
+: > "$work/sleeps"
+_firewall_stop() { record_attempt "$1"; }
+_firewall_start() { echo unexpected >> "$work/attempts"; return 1; }
+firewall_ip6tables
+check_attempts
+test "$(wc -l < "$work/attempts")" -eq 2
+
+: > "$work/calls"
 run_skipped_hook() (
   set +e
   table=$1 type=iptables
@@ -88,13 +135,14 @@ run_skipped_hook filter
 rm "$work/pid"
 run_skipped_hook mangle
 test ! -s "$work/pid-reads"
-test ! -s "$work/attempts"
+test ! -s "$work/calls"
 # A live PID that is not nfqws2 (the kernel recycled it after the daemon died)
 # must not make the hook install rules. kill -0 alone cannot tell the difference.
 printf '%s\n' "$$" > "$work/pid"
 sed -e "s|/opt/var/run/nfqws2.pid|$work/pid|" \
-    -e 's|/opt/etc/init.d/S51nfqws2|fake_apply|' \
+    -e 's|/opt/etc/init.d/S51nfqws2|fake_init|' \
     "$repo/etc/ndm/netfilter.d/100-nfqws2.sh" > "$work/hook-foreign"
-: > "$work/attempts"
+: > "$work/calls"
 (set +e; table=mangle; type=iptables; . "$work/hook-foreign")
-test ! -s "$work/attempts" && echo 'Firewall error propagation and retry checks passed'
+test ! -s "$work/calls"
+echo 'Firewall error propagation and retry checks passed'

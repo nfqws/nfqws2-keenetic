@@ -408,20 +408,32 @@ _firewall_stop() {
   return "$rc"
 }
 
-firewall_iptables() (
+_firewall_apply() (
   load_running_config
-  _firewall_start iptables
-)
-
-firewall_ip6tables() (
-  load_running_config
-  if [ -z "$IPV6_ENABLED" ] || [ "$IPV6_ENABLED" -eq "0" ]; then
+  if [ "$1" = ip6tables ] && [ "${IPV6_ENABLED:-0}" -eq 0 ]; then
     _firewall_stop ip6tables
-    return
+  else
+    _firewall_start "$1"
   fi
-
-  _firewall_start ip6tables
 )
+
+_firewall_retry() {
+  # NDM can rebuild the tables between two iptables commands during boot.
+  local attempt
+  for attempt in 1 2 3 4; do
+    _firewall_apply "$1" && return 0
+    sleep 1
+  done
+  _firewall_apply "$1"
+}
+
+firewall_iptables() {
+  _firewall_retry iptables
+}
+
+firewall_ip6tables() {
+  _firewall_retry ip6tables
+}
 
 start_firewall() {
   if firewall_iptables && firewall_ip6tables; then
