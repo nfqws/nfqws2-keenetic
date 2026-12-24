@@ -233,4 +233,17 @@ set -- "$work/feed"/ip_*
 test ! -e "$1" || fail 'feeder left marker files behind'
 test ! -e "$work/feeder.pid" || fail 'feeder did not remove pidfile on TERM'
 
+# Race a restart against the old shell waiting for usleep.
+mkdir -p "$WS443_RUN_DIR"
+KEEP_WS443_IPSET=1
+_ws443_start_feeder
+_ws443_feeder_running || fail 'feeder not ready on start'
+old_pid=$WS443_PID_SAVED
+_ws443_stop_feeder
+_ws443_start_feeder
+_ws443_feeder_running || fail 'lost feeder on restart'
+[ "$old_pid" != "$WS443_PID_SAVED" ] || fail 'old feeder still running'
+_ws443_stop_feeder
+test ! -e "$WS443_PIDFILE" || fail 'stale feeder pidfile'
+
 printf '%s\n' 'WS443 checks passed'

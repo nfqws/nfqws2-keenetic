@@ -249,10 +249,30 @@ _ws443_feeder_running() {
   [ "$argv1" = "$WS443_FEEDER" ]
 }
 
+_ws443_wait_feeder() {
+  local expected=$1 remaining=20 running
+  while :; do
+    running=0
+    _ws443_feeder_running && running=1
+    [ "$running" = "$expected" ] && return 0
+    [ "$remaining" -gt 0 ] || return 1
+    if usleep 100000 2>/dev/null; then
+      remaining=$((remaining - 1))
+    else
+      sleep 1
+      remaining=$((remaining - 10))
+    fi
+  done
+}
+
 _ws443_start_feeder() {
   _ws443_feeder_running && return 0
-  WS443_DIR="$WS443_RUN_DIR" WS443_PIDFILE="$WS443_PIDFILE" \
-    /bin/sh -c "trap '' HUP; exec '$WS443_FEEDER'" >/dev/null 2>&1 &
+  (
+    trap '' HUP
+    export WS443_DIR="$WS443_RUN_DIR" WS443_PIDFILE
+    exec "$WS443_FEEDER"
+  ) >/dev/null 2>&1 &
+  _ws443_wait_feeder 1
 }
 
 _ws443_stop_feeder() {
@@ -260,6 +280,10 @@ _ws443_stop_feeder() {
   _ws443_was_active && had_ws443=1
   if _ws443_feeder_running; then
     kill -15 "$WS443_PID_SAVED" 2>/dev/null || true
+    _ws443_wait_feeder 0 || {
+      echo 'Не удалось остановить ws443-feeder за 2 секунды' >&2
+      return 1
+    }
   fi
   rm -f "$WS443_PIDFILE" "$WS443_RUN_DIR"/ip_* 2>/dev/null || true
   # Only touch ipsets when ws443 was owned by this service instance.

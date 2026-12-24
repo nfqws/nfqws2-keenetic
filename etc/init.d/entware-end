@@ -36,8 +36,10 @@ start() {
   fi
 
   start_firewall || return 1
-  if _ws443_enabled; then
-    _ws443_start_feeder
+  if _ws443_enabled && ! _ws443_start_feeder; then
+    echo 'Не удалось запустить ws443-feeder' >&2
+    stop
+    return 1
   fi
   system_config
 
@@ -46,10 +48,11 @@ start() {
 
 stop() {
   firewall_stop
-  _ws443_stop_feeder
+  _ws443_stop_feeder || return 1
 
   if ! is_running; then
     remove_running_config
+    [ "${1:-}" = restart ] && return 0
     echo 'Service NFQWS2 is not running' >&2
     return 1
   fi
@@ -76,7 +79,7 @@ case "$1" in
     if _ws443_enabled; then
       keep_ws443=1
     fi
-    KEEP_WS443_IPSET="$keep_ws443" stop
+    KEEP_WS443_IPSET="$keep_ws443" stop restart || exit 1
     start
     ;;
   firewall_iptables)

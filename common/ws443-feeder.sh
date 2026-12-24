@@ -7,8 +7,8 @@ PATH=/opt/sbin:/opt/bin:/opt/usr/sbin:/opt/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin
 DIR="${WS443_DIR:-/opt/var/run/ws443}"
 PIDFILE="${WS443_PIDFILE:-/opt/var/run/ws443-feeder.pid}"
 
-echo "$$" > "$PIDFILE"
-trap 'rm -f "$PIDFILE"; exit 0' TERM INT
+trap '[ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE"; exit 0' TERM INT
+echo "$$" > "$PIDFILE" || exit 1
 
 # One malformed marker must not block retries for the whole batch.
 valid_ipv4() {
