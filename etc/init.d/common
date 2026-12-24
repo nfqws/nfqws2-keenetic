@@ -319,8 +319,8 @@ EOF
 }
 
 _ws443_rule() {
-  local op="$1" place="$2" chain="$3"
-  shift 3
+  local op="$1" chain="$2"
+  shift 2
   if [ "$op" = "del" ]; then
     while iptables -w -t mangle -D "$chain" "$@" 2>/dev/null; do
       :
@@ -330,32 +330,29 @@ _ws443_rule() {
   if iptables -w -t mangle -C "$chain" "$@" 2>/dev/null; then
     return 0
   fi
-  if [ "$place" = "ins" ]; then
-    iptables -w -t mangle -I "$chain" 1 "$@"
-  else
-    iptables -w -t mangle -A "$chain" "$@"
-  fi
+  iptables -w -t mangle -I "$chain" 1 "$@"
 }
 
 _ws443_apply_rules() {
-  local op="$1" rc=0 iface mark_val="${MARK_WS443%%/*}"
-  # Keep matching flows out of Keenetic PPE/FastNAT so wssize_fixer sees every
-  # outgoing packet without disabling hardware acceleration for the rest of LAN.
+  local op="$1" rc=0 iface policy=""
+  if [ -n "$POLICY_MARK" ]; then
+    policy="-m mark --mark $POLICY_MARK"
+    if [ "${POLICY_EXCLUDE:-0}" -ne 0 ]; then
+      policy="-m mark ! --mark $POLICY_MARK"
+    fi
+  fi
+
+  # Insert in reverse order. Only FORWARD knows the selected WAN on the SYN.
+  # Both directions can use the connection bit thereafter, even before routing.
   if [ -x /bin/ndmc ]; then
-    _ws443_rule "$op" ins PREROUTING -i br+ -p tcp --dport 443 \
-      -m set --match-set ws443 dst -j PPE || rc=1
+    _ws443_rule "$op" PREROUTING -p tcp -m connmark --mark "$MARK_WS443" -j PPE || rc=1
+    _ws443_rule "$op" FORWARD -p tcp -m connmark --mark "$MARK_WS443" -j PPE || rc=1
   fi
   for iface in $ISP_INTERFACE; do
-    if [ -x /bin/ndmc ]; then
-      _ws443_rule "$op" ins PREROUTING -i "$iface" -p tcp --sport 443 \
-        -m set --match-set ws443 src -j PPE || rc=1
-      _ws443_rule "$op" ins FORWARD -i "$iface" -o br+ -p tcp --sport 443 \
-        -m set --match-set ws443 src -j PPE || rc=1
-      _ws443_rule "$op" ins FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
-        -m set --match-set ws443 dst -j PPE || rc=1
-    fi
-    _ws443_rule "$op" app FORWARD -i br+ -o "$iface" -p tcp --dport 443 \
-      -m set --match-set ws443 dst -j MARK --or-mark "$mark_val" || rc=1
+    _ws443_rule "$op" FORWARD -i br+ -o "$iface" -p tcp --dport 443 --syn \
+      -m conntrack ! --ctstatus CONFIRMED \
+      $policy -m set --match-set ws443 dst -m set ! --match-set ws443_exclude dst \
+      -j CONNMARK --set-xmark "$MARK_WS443" || rc=1
   done
   return "$rc"
 }
@@ -510,6 +507,15 @@ _firewall_start() {
 
   for IFACE in $ISP_INTERFACE; do
     # --- POSTROUTING (outgoing) ---
+    if [ "$CMD" = "iptables" ] && _ws443_enabled; then
+      # Window scale is fixed at SYN. Keep compensating every outgoing ACK
+      # even after the destination expires or a policy changes mid-flow.
+      local ws443_out="-o $IFACE $CONN_CHECK -p tcp --dport 443 -m connmark --mark $MARK_WS443"
+      $CMD -w -t mangle -A $IPT_GROUP_POST $ws443_out \
+        -j MARK --or-mark "${MARK_WS443%%/*}" || rc=1
+      $CMD -w -t mangle -A $IPT_GROUP_POST $ws443_out $JNFQ || rc=1
+    fi
+
     # POLICY_EXCLUDE=0 stores non-policy connections in connmark to skip their replies.
     # POLICY_EXCLUDE=1 only returns current policy-marked packets to avoid touching Keenetic PBR state.
     if [ -n "$POLICY_EXC_RULE" ]; then
@@ -521,11 +527,6 @@ _firewall_start() {
     fi
 
     # NFQUEUE rules (process only packets NOT marked as processed)
-    if [ "$CMD" = "iptables" ] && _ws443_enabled; then
-      # Queue all outgoing packets of marked ws443 flows without connbytes cap
-      # so wssize_fixer keeps scaling TCP windows while respecting POLICY_NAME.
-      $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p tcp --dport 443 -m mark --mark $MARK_WS443 $JNFQ || rc=1
-    fi
     if [ -n "$UDP_PORTS" ]; then
       $CMD -w -t mangle -A $IPT_GROUP_POST -o $IFACE $CONN_CHECK -p udp -m multiport --dports $UDP_PORTS $CB_ORIG --connbytes 1:$MAX_PKT_OUT_UDP $JNFQ || rc=1
     fi

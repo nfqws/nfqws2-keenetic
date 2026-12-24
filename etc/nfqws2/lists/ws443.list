@@ -3,8 +3,9 @@
 #
 # What to add: narrow CDN/media suffixes whose TCP/443 connections stall on TLS
 # ServerHello despite regular strategies. Avoid broad domains (e.g. youtube.com,
-# google.com): matched IPs bypass PPE/FastNAT offload and cap each TCP window to
-# ~128 KiB (scale=1).
+# google.com): SNI is unknown at SYN. All eligible TCP/443 connections to a
+# learned IP, including other domains on that IP, bypass PPE/FastNAT and have
+# a ~128 KiB window limit (scale=1). Expiry affects new connections only.
 #
 # How to find candidates: in browser DevTools -> Network look for pending/failed
 # TCP requests (http/1.1 or h2, not h3/QUIC), or briefly set LOG_LEVEL=1 with

@@ -9,8 +9,8 @@
 # 3. Check `whois <IP>` (or `https://ipinfo.io/<IP>`): if the owner is your ISP
 #    or its upstream (not Google AS15169), take its /24 or CIDR/route prefix,
 #    e.g. `198.51.100.0/24`.
-# 4. Append the subnet, run `S51nfqws2 restart`, evict the cached IP with
-#    `ipset del ws443 <IP>`, and verify playback; remove it if TCP stalls.
+# 4. Append the subnet, run `S51nfqws2 restart`, and verify playback on a new
+#    connection. Exclusions take precedence over cached IPs at the first SYN.
 10.0.0.0/8
 100.64.0.0/10
 127.0.0.0/8

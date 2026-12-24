@@ -179,27 +179,38 @@ if grep -q '^add ' "$work/ipset_restore"; then fail 'kept stale exclusions'; fi
 ndmc_cli() { :; }
 create_running_config
 
-fwd_mark="FORWARD -i br+ -o eth0 -p tcp --dport 443"
-fwd_mark="$fwd_mark -m set --match-set ws443 dst -j MARK --or-mark 0x10000000"
-post_nfq="-A $IPT_GROUP_POST -o eth0 -m mark ! --mark $MARK_PROCESSED"
-post_nfq="$post_nfq -p tcp --dport 443 -m mark --mark $MARK_WS443"
-post_nfq="$post_nfq -j NFQUEUE --queue-num 300 --queue-bypass"
+fwd_mark="-i br+ -o eth0 -p tcp --dport 443 --syn"
+fwd_mark="$fwd_mark -m conntrack ! --ctstatus CONFIRMED"
+sets="-m set --match-set ws443 dst -m set ! --match-set ws443_exclude dst"
+select_flow="$sets -j CONNMARK --set-xmark $MARK_WS443"
+post_match="-A $IPT_GROUP_POST -o eth0 -m mark ! --mark $MARK_PROCESSED"
+post_match="$post_match -p tcp --dport 443 -m connmark --mark $MARK_WS443"
+post_nfq="$post_match -j NFQUEUE --queue-num 300 --queue-bypass"
 
 : > "$work/ipt_log"
 firewall_iptables || fail 'firewall_iptables failed with WS443_ENABLED=1'
 grep -Fq -- "$post_nfq" "$work/ipt_log" || fail 'missing ws443 NFQUEUE rule'
-grep -Fq -- "-A $fwd_mark" "$work/ipt_log" || fail 'missing ws443 FORWARD MARK'
+assert_line "$work/ipt_log" "-w -t mangle $post_match -j MARK --or-mark 0x10000000"
+assert_line "$work/ipt_log" "-w -t mangle -I FORWARD 1 $fwd_mark $select_flow"
 
-# Re-running firewall_iptables must not duplicate the FORWARD MARK rule.
 : > "$work/ipt_log"
 firewall_iptables || fail 'second firewall_iptables failed'
-if grep -Fq -- "-A $fwd_mark" "$work/ipt_log"; then
-  fail 'firewall_iptables duplicated existing ws443 FORWARD MARK rule'
+if grep -Fq -- '-I FORWARD 1' "$work/ipt_log"; then
+  fail 'firewall_iptables duplicated existing WS443 rule'
 fi
 
 : > "$work/ipt_log"
 firewall_stop || fail 'firewall_stop failed'
-grep -Fq -- "-D $fwd_mark" "$work/ipt_log" || fail 'missing ws443 FORWARD delete'
+assert_line "$work/ipt_log" "-w -t mangle -D FORWARD $fwd_mark $select_flow"
+
+for mode in 0 1; do
+  : > "$work/ipt_log"
+  policy='-m mark --mark 0x42/0x0fffffff'
+  if [ "$mode" = 1 ]; then policy='-m mark ! --mark 0x42/0x0fffffff'; fi
+  POLICY_EXCLUDE=$mode POLICY_MARK=0x42/0x0fffffff _ws443_apply_rules add
+  assert_line "$work/ipt_log" "-w -t mangle -I FORWARD 1 $fwd_mark $policy $select_flow"
+  POLICY_EXCLUDE=$mode POLICY_MARK=0x42/0x0fffffff _ws443_apply_rules del
+done
 
 # ipset preservation on restart, teardown on disable, untouched when inactive.
 : > "$work/ipset_log"
