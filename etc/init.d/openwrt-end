@@ -12,10 +12,32 @@ extra_command "firewall_ip6tables" "Load IPv6 firewall rules"
 extra_command "firewall_stop" "Unload firewall rules"
 extra_command "kernel_modules" "Load kernel modules"
 
+offload_hook=/usr/share/nfqws2/flow-offload.sh
+
+offload_active() {
+  [ -f "$RUNFILE" ] && grep -qx 'FLOW_OFFLOAD_CONTROL=1' "$RUNFILE"
+}
+
+prepare_running_config() (
+  if [ "${FLOW_OFFLOAD_CONTROL:-0}" != 1 ] && ! offload_active; then
+    create_running_config
+    return
+  fi
+
+  # Keep the active snapshot and NFQUEUE rules until nft accepts the change.
+  local active="$RUNFILE"
+  RUNFILE=$(mktemp "$active.XXXXXX") || return 1
+  trap 'rm -f "$RUNFILE"' EXIT
+  create_running_config || return 1
+  nfqueue_limits
+  export MAX_PKT_IN MAX_PKT_OUT_TCP MAX_PKT_OUT_UDP FLOW_OFFLOAD_CONTROL
+  sh "$offload_hook" start "$RUNFILE" "$active"
+)
+
 start_service() {
   # rc.common submits an empty service to procd if start_service just returns.
   validate_config || exit 1
-  create_running_config || exit 1
+  prepare_running_config || exit 1
   kernel_modules
 
   procd_open_instance
@@ -33,6 +55,9 @@ start_service() {
 
 stop_service() {
   echo 'Stopping NFQWS2 service...'
+  if offload_active; then
+    sh "$offload_hook" stop || echo 'Failed to restore fw4 flow offload, run fw4 reload' >&2
+  fi
   firewall_stop
   remove_running_config
 }
