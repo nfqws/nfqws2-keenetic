@@ -1,3 +1,101 @@
+# NDM can notify us twice for the same IPv4 mangle replacement. Keep a
+# comparison-only reference from a successful start. Never execute saved rules.
+_ndm_rules() {
+  local dump
+  dump=$(iptables-save -t "$1") || return 1
+  printf '%s\n' "$dump" | awk -v t="$1" '
+    $1 == "*" t { active=1; next }
+    /^COMMIT$/ && active { done++; active=0; next }
+    active && /^:(PREROUTING|POSTROUTING|INPUT|FORWARD|OUTPUT) / { base[$1]=1 }
+    active && /^:nfqws_/ { print $1; next }
+    active && $1=="-A" {
+      n[$2]++
+      if ($2 ~ /^nfqws_/ || $0 ~ / -[jg] nfqws_/) {
+        print
+        if ($2=="INPUT" || $2=="OUTPUT") {
+          if (n[$2]!=1) bad=1
+        }
+        if ($2=="FORWARD" || $2=="POSTROUTING") last[$2]=n[$2]
+      }
+    }
+    END {
+      for (c in last) if (last[c]!=n[c]) bad=1
+      if (!base[":POSTROUTING"] || !base[":PREROUTING"]) bad=1
+      if (t=="mangle" && (!base[":INPUT"] || !base[":OUTPUT"] || !base[":FORWARD"])) bad=1
+      if (bad || done!=1 || active) exit 1
+    }'
+}
+
+# Reuse _firewall_start for the actual interfaces, policy, UID, ports and
+# queue. Its IPv4 NAT commands run only for CMD=iptables. All chains must
+# be absent: -N rejects a concurrent restore instead of flushing its rules.
+_ndm_emit() {
+  [ "$1 $2 $3" = "-w -t mangle" ] || return 1
+  shift 3
+  case "$1" in
+    -N|-A|-I) printf '%s\n' "$*" ;;
+    -F) return 0 ;;
+    -C) return 1 ;;
+    *) return 1 ;;
+  esac
+}
+
+_ndm_key() {
+  local config
+  config=$(cat "$RUNFILE") || return 1
+  printf '%s\n' "$1" "$config" "$2" | sha256sum
+}
+
+_ndm_remember() (
+  local pid=$1 mangle nat rules key digest tmp jump
+  [ -s "$RUNFILE" ] && [ -n "$pid" ] || return 1
+  command -v iptables-save >/dev/null && command -v iptables-restore >/dev/null &&
+    command -v sha256sum >/dev/null || return 1
+  mangle=$(_ndm_rules mangle) && nat=$(_ndm_rules nat) || return 1
+  rules=$(_firewall_start _ndm_emit) || return 1
+  # The save format normalizes match options. A reset during startup
+  # must not leave a partial reference. Include chain declarations.
+  [ -n "$mangle" ] && [ -n "$nat" ] || return 1
+  for jump in "POSTROUTING $IPT_GROUP_POST" "FORWARD $IPT_GROUP_PRE" "INPUT $IPT_GROUP_PRE" \
+      ${RAW_SOCKET_UID:+"OUTPUT $IPT_GROUP_OUT"}; do
+    printf '%s\n' "$mangle" | grep -Fxq -- "-A ${jump% *} -j ${jump#* }" || return 1
+  done
+  printf '%s\n' "$nat" | grep -Fxq -- "-A POSTROUTING -j $IPT_GROUP_NAT" || return 1
+  [ "$(printf '%s\n' "$rules" | wc -l)" = "$(printf '%s\n' "$mangle" | wc -l)" ] || return 1
+  set -- $ISP_INTERFACE
+  [ -n "$UDP_PORTS" ] || set --
+  [ "$(printf '%s\n' "$nat" | wc -l)" -eq "$((2 + $#))" ] || return 1
+  key=$(_ndm_key "$pid" "$nat") || return 1
+  digest=$(printf '%s\n' "$mangle" | sha256sum) || return 1
+  tmp=$(mktemp "$RUNFILE.ndm.XXXXXX") || return 1
+  printf '%s\n' "$key" "$digest" > "$tmp" && mv -f "$tmp" "$RUNFILE.ndm" && return 0
+  rm -f "$tmp"
+  return 1
+)
+
+_ndm_mangle() (
+  local mangle nat key digest rules
+  [ -n "$1" ] && [ "${type:-}:${table:-}" = iptables:mangle ] || return 1
+  [ -s "${RUNFILE:-}" ] && [ -s "$RUNFILE.ndm" ] || return 1
+  is_running && [ "$PID_SAVED" = "$1" ] || return 1
+  load_running_config
+  { read -r key && read -r digest; } < "$RUNFILE.ndm" || return 1
+  [ -n "$key" ] && [ -n "$digest" ] || return 1
+  mangle=$(_ndm_rules mangle) && nat=$(_ndm_rules nat) || return 1
+  [ "$(_ndm_key "$1" "$nat")" = "$key" ] || return 1
+  if [ -z "$mangle" ]; then
+    rules=$(_firewall_start _ndm_emit) || return 1
+    is_running && [ "$PID_SAVED" = "$1" ] || return 1
+    [ -s "$RUNFILE.ndm" ] || return 1
+    # Another hook can win the -N race. Trust only a complete readback.
+    printf '*mangle\n%s\nCOMMIT\n' "$rules" | iptables-restore --noflush || :
+    mangle=$(_ndm_rules mangle) && nat=$(_ndm_rules nat) || return 1
+    [ "$(_ndm_key "$1" "$nat")" = "$key" ] || return 1
+  fi
+  [ "$(printf '%s\n' "$mangle" | sha256sum)" = "$digest" ] || return 1
+  _firewall_tables_present iptables
+)
+
 start() {
   if is_running; then
     echo 'Service NFQWS2 is already running' >&2
@@ -18,6 +116,7 @@ start() {
   fi
   validate_config || return 1
   create_running_config || return 1
+  rm -f "$RUNFILE.ndm"
   kernel_modules
 
   if ! $NFQWS_BIN --daemon --pidfile=$PIDFILE "$identity" $(_startup_args); then
@@ -36,12 +135,14 @@ start() {
   fi
 
   start_firewall || return 1
+  _ndm_remember "${PID_SAVED:-}" || :
   system_config
 
   echo 'Started NFQWS2 service'
 }
 
 stop() {
+  rm -f "$RUNFILE.ndm"
   firewall_stop
 
   if ! is_running; then
@@ -71,7 +172,7 @@ case "$1" in
     start
     ;;
   firewall_iptables)
-    firewall_iptables "${2:-}"
+    _ndm_mangle "${2:-}" || firewall_iptables "${2:-}"
     ;;
   firewall_ip6tables)
     firewall_ip6tables "${2:-}"
